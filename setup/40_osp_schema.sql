@@ -1,5 +1,9 @@
--- 1ntdb OSP database schema.
--- This structure intentionally stays close to the existing Access model.
+-- |==============================================================|
+--
+-- Run this script with a privileged user (e.g. root or admin).
+-- Script include custom 05P database tables
+--
+-- |==============================================================|
 
 USE `osp`;
 SET default_storage_engine=InnoDB;
