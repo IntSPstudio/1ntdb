@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>1NT</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <section id="login-screen" class="login-screen">
+    <header class="app-header login-header"><div class="brand-block"><div><h1>1NT</h1></div></div></header>
+    <div class="login-content">
+      <section class="panel"><h2>Welcome!</h2><p>Sign in to access your local database.</p></section>
+      <form id="login-form" class="panel login-form">
+        <h2>Log in</h2>
+        <label>Username<input name="username" autocomplete="username" required></label>
+        <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+        <p id="login-error" class="notice error" hidden></p>
+        <label class="remember-row"><input type="checkbox"> Keep me signed in on this device</label>
+        <button type="submit">Enter</button>
+      </form>
+    </div>
+    <footer class="app-footer"><span>Local database</span></footer>
+  </section>
+  <div class="app-shell" hidden>
+    <header class="app-header">
+      <button class="directory-toggle" id="directory-toggle" type="button" aria-expanded="false" aria-controls="app-directory" aria-label="Open application menu" title="Application menu">☰</button>
+      <div class="brand-block">
+        <button id="prvex-settings" class="prvex-settings" type="button" aria-label="Product database settings" title="Product database settings">⚙</button>
+        <div class="prvex-brand">
+          <span class="brand-mark portal-brand">1NT</span>
+          <button id="prvex-home" class="brand-mark" type="button" aria-label="Prvex home" title="Prvex home">1NT</button>
+          <small>PDB // INV</small>
+        </div>
+      </div>
+      <form class="global-search" id="global-search-form" role="search">
+        <label class="visually-hidden" for="global-search-input">Search the database</label>
+        <input id="global-search-input" name="query" type="search" placeholder="Search by 1NT-ID or legacy ID…" autocomplete="off">
+        <button type="submit" aria-label="Search">⌕</button>
+      </form>
+      <button class="prvex-scanner" id="prvex-scanner" type="button" aria-label="Scan product barcode" title="Scan product barcode">▥</button>
+      <button class="header-capture" id="header-capture" type="button" aria-haspopup="dialog">＋QS</button>
+    </header>
+
+    <button class="directory-backdrop" id="directory-backdrop" type="button" aria-label="Close application menu" hidden></button>
+    <aside class="app-directory" id="app-directory" aria-label="Application directory" aria-hidden="true">
+      <div class="directory-heading"><strong>Application menu</strong><button id="directory-close" type="button" aria-label="Close menu">×</button></div>
+      <label class="visually-hidden" for="directory-filter">Filter menu</label>
+      <input id="directory-filter" type="search" placeholder="Filter menu…">
+      <div id="directory-items" class="directory-items"></div>
+    </aside>
+
+    <div class="mobile-pagebar"><button id="mobile-menu-toggle" class="mobile-menu-toggle" type="button" aria-expanded="false" aria-controls="side-rail" aria-label="Open menu">☰</button><span id="mobile-index-date"></span><span id="mobile-page-title">Home</span><span class="mobile-bar-spacer" aria-hidden="true"></span></div>
+
+    <nav class="context-nav" id="context-nav" aria-label="Current area"></nav>
+    <nav class="workspace-tabs" id="workspace-tabs" aria-label="Open workspaces"></nav>
+
+    <main class="workspace">
+      <section class="workbench" aria-live="polite">
+        <div class="view-heading">
+          <div>
+            <p class="eyebrow" id="view-code">HOME</p>
+            <h2 id="view-title">Dashboard</h2>
+          </div>
+          <div class="quick-actions" id="quick-actions"></div>
+        </div>
+        <div class="notice" id="notice" hidden></div>
+        <div class="content-grid" id="content-grid"></div>
+        <section class="split-pane" id="split-pane" hidden aria-label="Second workspace">
+          <header><label for="split-workspace-select">Second workspace</label><select id="split-workspace-select"></select><button type="button" id="focus-split-workspace">Focus</button></header>
+          <div class="split-pane-content" id="split-pane-content"></div>
+        </section>
+      </section>
+
+      <aside class="side-rail" id="side-rail" aria-label="Context">
+        <section class="mobile-nav-panel">
+          <h2>Navigation</h2>
+          <div id="mobile-nav-menu" class="rail-links"></div>
+          <h2 id="mobile-context-heading">Section</h2>
+          <div id="mobile-context-menu" class="rail-links"></div>
+        </section>
+        <div class="mobile-user-panel"><div class="mobile-avatar" aria-hidden="true">1</div><strong id="mobile-username"></strong></div>
+        <section class="rail-panel" id="favorites-panel">
+          <h2 id="favorites-heading">Favorites</h2>
+          <div class="rail-links" id="rail-favorites"></div>
+        </section>
+        <section class="rail-panel" id="menu-panel">
+          <h2>Menu</h2>
+          <div class="rail-links" id="rail-menu"></div>
+        </section>
+        <section class="rail-panel date-panel" id="date-panel">
+          <h2 id="current-date"></h2>
+        </section>
+      </aside>
+    </main>
+
+    <dialog id="quick-capture-dialog" class="quick-capture-dialog">
+      <form id="quick-capture-form" method="dialog">
+        <div class="dialog-heading"><h2>Quick capture</h2><button type="button" id="quick-capture-close" aria-label="Close">×</button></div>
+        <label for="quick-capture-text">Event or note</label>
+        <textarea id="quick-capture-text" name="event" rows="5" required placeholder="Write a quick note…"></textarea>
+        <div class="form-actions"><button type="submit">Save</button><button type="button" id="quick-capture-cancel">Cancel</button></div>
+      </form>
+    </dialog>
+
+    <button id="mobile-menu-backdrop" class="mobile-menu-backdrop" type="button" aria-label="Close menu" hidden></button>
+
+    <div class="command-bar">
+      <label for="command-input">Command line</label>
+      <input id="command-input" type="text" placeholder="Command line unavailable" disabled>
+      <button id="command-submit" type="button" disabled>Enter</button>
+    </div>
+
+    <footer class="app-footer">
+      <span id="login-status">Not logged in</span>
+    <div class="footer-session-actions"><button id="session-button" type="button"><span aria-hidden="true">⇥</span> <span id="session-button-label">Log in</span></button></div>
+    </footer>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

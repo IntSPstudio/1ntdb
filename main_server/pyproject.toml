@@ -1,0 +1,39 @@
+[project]
+name = "1ntdb"
+version = "0.0.0"
+description = "API-first personal database system (ERP)."
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+    "pydantic>=2.8.0",
+    "pydantic-settings>=2.4.0",
+    "bcrypt>=4.1.0",
+    "python-jose[cryptography]>=3.3.0",
+    "cryptography>=42.0.0",
+    "click>=8.1.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+]
+mariadb = [
+    "mariadb>=1.1.10",
+]
+
+[project.scripts]
+1ntdb = "cli.main:main"
+1ntdb-setup-lan-cert = "cli.setup_lan_cert:main"
+
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["pyintapi*", "pyintdb*", "cli*"]
+exclude = ["ideas*", "tests*", "docs*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
