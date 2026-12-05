@@ -1,40 +1,74 @@
-# Python cache
-__pycache__
-__pycache__/
-*.py[cod]
-*.py[codz]
-*$py.class
+# Local environment and secrets
+.env
+.env.*
+!.env.example
 
-# Virtual environment
+# Python virtual environments
 .venv/
 venv/
 env/
 
-# Environment variables / secrets
-.env
-.envrc
-.venv
-env/
-venv/
-ENV/
-env.bak/
-venv.bak/
-config.py
+# Python cache and build outputs
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
 
-# Flask
-instance/
-.webassets-cache
+# Test and lint cache
+.pytest_cache/
+.pytest_tmp/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
+*.backup
+*.old
+
+# Local database exports and backups.
+# Keep planned schema scripts in sql/ tracked.
+data/
+*.db
+*.db-shm
+*.db-wal
+*.db-journal
+*.sqlite-*
+*.sqlite3-*
+*.sqlite
+*.sqlite3
+private-data/
+release/
+exports/
+backups/
+*.sql
+!/sql/*.sql
+*.sql.gz
+*.dump
+*.backup.sql
+*.bak.sql
+*_dump.sql
+*_backup.sql
 .dp
 
-# Build / dist
-build/
-dist/
-*.egg-info/
+# Local secrets, keys, and certificates
+*.key
+*.pem
+*.crt
+*.pfx
+*.p12
+*.jks
+.ssh/
+.aws/
+.venv-*/
 
-# IDE
-.vscode/
-.idea/
-
-# OS
+# Editor and OS files
 .DS_Store
 Thumbs.db
+.vscode/
+.idea/
