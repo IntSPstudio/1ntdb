@@ -1,14 +1,14 @@
-# | SECURITY |======================================================|#
+# 1ntdb Release Setup
 
 This is a clean application package. It does not include database contents, account credentials, or TLS private keys.
 
-# | Requirements |==================================================|#
+## Requirements
 
 - Windows 10/11 or another supported Python platform
 - Python 3.11 or newer
 - Internet access for the initial Python dependency installation
 
-## | First setup on Windows |=======================================|#
+## First setup on Windows
 
 Open PowerShell in this folder and run:
 
@@ -35,8 +35,7 @@ On Linux or macOS, use `python3 -m venv .venv`, `source .venv/bin/activate`, the
 
 This 0.1.0 concept release supports SQLite. Keep `DB_BACKEND=sqlite`. The app creates its databases locally on first use.
 
-
-## | Home network access |==========================================|#
+## Home network access
 
 Localhost is the default. For encrypted home-network access, create a local CA and HTTPS server certificate after setup:
 
@@ -46,7 +45,7 @@ python -m cli.setup_lan_cert --ip <PC-LAN-IP> --hostname <PC-NAME>
 
 Copy the generated public `private-data/tls/1ntdb-local-ca.crt` to each device and install it as a trusted CA. Keep all `.key` files on the PC. Set `WEB_HOST=0.0.0.0`, `WEB_CERT_FILE=private-data/tls/1ntdb-server.crt`, and `WEB_KEY_FILE=private-data/tls/1ntdb-server.key` in `.env`, then restart. Allow port 8000 only from the local subnet on the Private firewall profile. Do not configure router port forwarding.
 
-## | Moving the app to another computer |===========================|#
+## Moving the app to another computer
 
 This package deliberately starts with an empty local database. Run `config.py` and the setup steps on the destination. Moving existing personal data is a separate backup and restore operation; do not copy the release package as a substitute for a database backup.
 
