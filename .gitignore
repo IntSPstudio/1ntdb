@@ -46,7 +46,7 @@ private-data/
 release/
 exports/
 backups/
-*.sql
+
 !/sql/*.sql
 *.sql.gz
 *.dump
