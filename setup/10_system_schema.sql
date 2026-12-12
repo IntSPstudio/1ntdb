@@ -23,7 +23,8 @@ INSERT INTO statuses (id, name, info) VALUES
 (6, 'expired', 'Expired item'),
 (12, 'refund', 'Refunded'),
 (13, 'sold', 'Sold'),
-(15, 'gifted', 'Given as gift')
+(15, 'gifted', 'Given as gift'),
+(16, 'consumed', 'Used up')
 ON DUPLICATE KEY UPDATE
     name = VALUES(name),
     info = VALUES(info);
@@ -57,19 +58,25 @@ CREATE TABLE IF NOT EXISTS user_logins (
 
 CREATE TABLE IF NOT EXISTS user_preferences (
     user_id INT PRIMARY KEY,
+    date_format VARCHAR(16) NOT NULL DEFAULT 'dmy_dot',
+    time_format VARCHAR(16) NOT NULL DEFAULT '24h',
     theme VARCHAR(10) NOT NULL DEFAULT 'light',
     timtra_logged_in BOOLEAN NOT NULL DEFAULT FALSE,
     ui_scale SMALLINT NOT NULL DEFAULT 100,
-    time_zone VARCHAR(64) NOT NULL DEFAULT 'local',
+    time_zone VARCHAR(64) NOT NULL DEFAULT 'UTC',
     fleet_consumption_unit VARCHAR(20) NOT NULL DEFAULT 'l_per_100km',
+    default_currency CHAR(3) NOT NULL DEFAULT 'EUR',
     fleet_cost_unit VARCHAR(20) NOT NULL DEFAULT 'cent_per_km',
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
 ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS ui_scale SMALLINT NOT NULL DEFAULT 100;
-ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS time_zone VARCHAR(64) NOT NULL DEFAULT 'local';
+ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS date_format VARCHAR(16) NOT NULL DEFAULT 'dmy_dot';
+ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS time_format VARCHAR(16) NOT NULL DEFAULT '24h';
+ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS time_zone VARCHAR(64) NOT NULL DEFAULT 'UTC';
 ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS fleet_consumption_unit VARCHAR(20) NOT NULL DEFAULT 'l_per_100km';
+ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS default_currency CHAR(3) NOT NULL DEFAULT 'EUR';
 ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS fleet_cost_unit VARCHAR(20) NOT NULL DEFAULT 'cent_per_km';
 
 CREATE INDEX IF NOT EXISTS idx_user_logins_user ON user_logins(user_id);
@@ -84,6 +91,17 @@ CREATE TABLE IF NOT EXISTS user_profiles (
 );
 
 ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS contact_id INT;
+
+CREATE TABLE IF NOT EXISTS prefix_installation (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    preset VARCHAR(20),
+    version INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS prefix_extensions (
+    extension_key VARCHAR(64) PRIMARY KEY,
+    block_start INTEGER NOT NULL UNIQUE
+);
+INSERT IGNORE INTO prefix_installation (id) VALUES (1);
 
 CREATE TABLE IF NOT EXISTS entity_prefixes (
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -158,6 +176,3 @@ CREATE TABLE IF NOT EXISTS extra_field_definitions (
 
 CREATE INDEX IF NOT EXISTS idx_extra_field_definitions_target
     ON extra_field_definitions(database_name, table_name, json_field_name);
-
--- Run the MariaDB client from the project or release root.
-SOURCE pyintdb/core/prefix_defaults.sql;

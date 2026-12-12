@@ -262,6 +262,7 @@ CREATE TABLE IF NOT EXISTS flow (
     event_type VARCHAR(32),
     amount_minor BIGINT,
     destination_account_id INTEGER,
+    target_contact_id INTEGER,
     -- Target ID: public reference of the contact in main.contacts.
     target_ref VARCHAR(30),
     target_name VARCHAR(255),
@@ -324,3 +325,5 @@ LEFT JOIN order_events e ON e.id = (
       AND ev.status_id = 1 AND ev.event_type = 'progress'
     ORDER BY ev.event_at DESC, ev.id DESC LIMIT 1
 );
+
+ALTER TABLE flow ADD COLUMN IF NOT EXISTS target_contact_id INTEGER;

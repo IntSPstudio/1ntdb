@@ -76,9 +76,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_vehicle_models_system_name ON vehicle_model
 CREATE TABLE IF NOT EXISTS vin_data (
     id INT AUTO_INCREMENT PRIMARY KEY,
     status_id INT DEFAULT 1,
+    odometer_unit VARCHAR(2) NOT NULL DEFAULT 'km' CHECK (odometer_unit IN ('km','mi')),
     vin VARCHAR(50) UNIQUE,
     brand_id INT,
     model_id INT,
+    model_variant VARCHAR(255),
     model_info VARCHAR(255),
     model_year INT,
     body_type_id INT,
@@ -132,6 +134,8 @@ CREATE TABLE IF NOT EXISTS vehicles (
     country_code CHAR(4) DEFAULT 'FIN',
     vin_data_id INT,
     vin_ref VARCHAR(30),
+    starting_odometer_unit VARCHAR(10),
+    starting_odometer_value INT CHECK (starting_odometer_value >= 0),
     current_odometer_value INT,
     current_odometer_unit VARCHAR(10) DEFAULT 'km',
     current_odometer_at DATETIME,
@@ -149,6 +153,17 @@ CREATE INDEX IF NOT EXISTS idx_vehicles_registration ON vehicles(registration_nu
 CREATE INDEX IF NOT EXISTS idx_vehicles_owner_ref ON vehicles(owner_ref);
 CREATE INDEX IF NOT EXISTS idx_vehicles_vin_ref ON vehicles(vin_ref);
 CREATE INDEX IF NOT EXISTS idx_vehicles_vin_data ON vehicles(vin_data_id);
+ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS starting_odometer_unit VARCHAR(10);
+DELIMITER //
+BEGIN NOT ATOMIC
+    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE()
+               AND table_name = 'vehicles' AND column_name = 'starting_odometer_km') THEN
+        UPDATE vehicles SET starting_odometer_unit='km' WHERE starting_odometer_km IS NOT NULL;
+        ALTER TABLE vehicles RENAME COLUMN starting_odometer_km TO starting_odometer_value;
+    END IF;
+END//
+DELIMITER ;
+ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS starting_odometer_value INT CHECK (starting_odometer_value >= 0);
 ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS cost_per_km_eur DECIMAL(10,4) CHECK (cost_per_km_eur >= 0);
 
 CREATE TABLE IF NOT EXISTS odometer_log (
@@ -185,23 +200,25 @@ CREATE TABLE IF NOT EXISTS fuel_log (
     quantity DECIMAL(12,3),
     unit VARCHAR(10),
     full_tank TINYINT(1) NOT NULL DEFAULT 0,
-    trip_distance_km DECIMAL(10,2),
-    consumption_l_per_100km DECIMAL(8,3),
-    cost_per_km_eur DECIMAL(10,4) CHECK (cost_per_km_eur >= 0),
+    trip_meter_unit VARCHAR(2) CHECK (trip_meter_unit IN ('km','mi')),
+    trip_meter_value DECIMAL(10,2),
+    reported_consumption_l_per_100km DECIMAL(8,3),
+    reported_cost_per_km_eur DECIMAL(10,4) CHECK (reported_cost_per_km_eur >= 0),
     total_price DECIMAL(10,2),
+    unit_price DECIMAL(18,4) GENERATED ALWAYS AS (CASE WHEN quantity > 0 THEN ROUND(total_price / quantity, 4) END) STORED,
     currency VARCHAR(10) DEFAULT 'EUR',
     document_ref VARCHAR(30),
     finance_ref VARCHAR(30),
     project_ref VARCHAR(30),
     note TEXT,
-    fueled_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    fueled_at_is_utc BOOLEAN NOT NULL DEFAULT FALSE,
+    fueled_at_utc DATETIME NOT NULL DEFAULT (UTC_TIMESTAMP()),
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (vehicle_id) REFERENCES vehicles(id) ON DELETE CASCADE,
     FOREIGN KEY (odometer_log_id) REFERENCES odometer_log(id) ON DELETE SET NULL
 );
 
+ALTER TABLE vin_data ADD COLUMN IF NOT EXISTS model_variant VARCHAR(255);
 ALTER TABLE vin_data ADD COLUMN IF NOT EXISTS registered_person_count INT CHECK (registered_person_count > 0);
 ALTER TABLE vin_data ADD COLUMN IF NOT EXISTS energy_source_id INT REFERENCES energy_sources(id);
 ALTER TABLE fuel_log ADD COLUMN IF NOT EXISTS energy_source_id INT REFERENCES energy_sources(id);
@@ -212,14 +229,38 @@ UPDATE vin_data v JOIN energy_sources es ON es.name=TRIM(v.fuel_type)
 SET v.energy_source_id=es.id WHERE v.energy_source_id IS NULL;
 
 ALTER TABLE fuel_log ADD COLUMN IF NOT EXISTS full_tank TINYINT(1) NOT NULL DEFAULT 0;
-ALTER TABLE fuel_log ADD COLUMN IF NOT EXISTS trip_distance_km DECIMAL(10,2);
-ALTER TABLE fuel_log ADD COLUMN IF NOT EXISTS consumption_l_per_100km DECIMAL(8,3);
-ALTER TABLE fuel_log ADD COLUMN IF NOT EXISTS cost_per_km_eur DECIMAL(10,4) CHECK (cost_per_km_eur >= 0);
-ALTER TABLE fuel_log ADD COLUMN IF NOT EXISTS fueled_at_is_utc BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE fuel_log ADD COLUMN IF NOT EXISTS unit_price DECIMAL(18,4) GENERATED ALWAYS AS (CASE WHEN quantity > 0 THEN ROUND(total_price / quantity, 4) END) STORED;
+ALTER TABLE fuel_log ADD COLUMN IF NOT EXISTS trip_meter_unit VARCHAR(2);
+DELIMITER //
+BEGIN NOT ATOMIC
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE()
+                   AND table_name='vin_data' AND column_name='odometer_unit') THEN
+        ALTER TABLE vin_data ADD COLUMN odometer_unit VARCHAR(2) NOT NULL DEFAULT 'km' CHECK (odometer_unit IN ('km','mi'));
+        UPDATE vin_data SET odometer_unit='mi' WHERE id IN
+            (SELECT vin_data_id FROM vehicles WHERE current_odometer_unit='mi');
+    END IF;
+    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE()
+               AND table_name='fuel_log' AND column_name='trip_meter_km') THEN
+        UPDATE fuel_log SET trip_meter_unit='km' WHERE trip_meter_km IS NOT NULL;
+        ALTER TABLE fuel_log RENAME COLUMN trip_meter_km TO trip_meter_value;
+    END IF;
+END//
+DELIMITER ;
+ALTER TABLE fuel_log ADD COLUMN IF NOT EXISTS trip_meter_value DECIMAL(10,2);
+ALTER TABLE fuel_log ADD COLUMN IF NOT EXISTS reported_consumption_l_per_100km DECIMAL(8,3);
+ALTER TABLE fuel_log ADD COLUMN IF NOT EXISTS reported_cost_per_km_eur DECIMAL(10,4) CHECK (reported_cost_per_km_eur >= 0);
 ALTER TABLE odometer_log ADD COLUMN IF NOT EXISTS source VARCHAR(20);
 ALTER TABLE odometer_log ALTER COLUMN recorded_at SET DEFAULT (UTC_TIMESTAMP());
 DELIMITER //
 BEGIN NOT ATOMIC
+    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE()
+               AND table_name = 'fuel_log' AND column_name = 'fueled_at') THEN
+        IF EXISTS (SELECT 1 FROM fuel_log WHERE fueled_at_is_utc = FALSE) THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Convert legacy refueling times to UTC and mark the records as UTC first.';
+        END IF;
+        ALTER TABLE fuel_log CHANGE fueled_at fueled_at_utc DATETIME NOT NULL DEFAULT (UTC_TIMESTAMP()),
+                             DROP COLUMN fueled_at_is_utc;
+    END IF;
     IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE()
                AND table_name = 'odometer_log' AND column_name = 'recorded_at_is_utc') THEN
         IF EXISTS (SELECT 1 FROM odometer_log WHERE recorded_at_is_utc = FALSE) THEN
@@ -231,7 +272,7 @@ END//
 DELIMITER ;
 
 CREATE INDEX IF NOT EXISTS idx_fuel_vehicle ON fuel_log(vehicle_id);
-CREATE INDEX IF NOT EXISTS idx_fuel_fueled_at ON fuel_log(fueled_at);
+CREATE INDEX IF NOT EXISTS idx_fuel_fueled_at ON fuel_log(fueled_at_utc);
 CREATE INDEX IF NOT EXISTS idx_fuel_project_ref ON fuel_log(project_ref);
 
 CREATE TABLE IF NOT EXISTS vehicle_services (
@@ -256,3 +297,15 @@ CREATE TABLE IF NOT EXISTS vehicle_services (
 
 CREATE INDEX IF NOT EXISTS idx_vehicle_services_vehicle ON vehicle_services(vehicle_id);
 CREATE INDEX IF NOT EXISTS idx_vehicle_services_project_ref ON vehicle_services(project_ref);
+
+CREATE TABLE IF NOT EXISTS station_fuel_prices (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    address_id INT NOT NULL,
+    energy_source_id INT NOT NULL,
+    observed_at DATETIME NOT NULL,
+    unit_price DECIMAL(12,4) NOT NULL CHECK (unit_price > 0),
+    unit VARCHAR(10) NOT NULL,
+    currency CHAR(3) NOT NULL,
+    source VARCHAR(100) NOT NULL,
+    FOREIGN KEY (energy_source_id) REFERENCES energy_sources(id)
+);

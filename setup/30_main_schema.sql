@@ -111,6 +111,7 @@ CREATE TABLE IF NOT EXISTS location_group_memberships (
 CREATE TABLE IF NOT EXISTS contacts (
     id INT AUTO_INCREMENT PRIMARY KEY,
     status_id INT NOT NULL DEFAULT 1,
+    kind VARCHAR(20) CHECK (kind IN ('person','organization')),
     user_id INT NOT NULL,
     type_id INT,
     name VARCHAR(150) NOT NULL,
@@ -125,6 +126,85 @@ CREATE TABLE IF NOT EXISTS contacts (
 ALTER TABLE contacts ADD COLUMN IF NOT EXISTS type_id INT;
 ALTER TABLE contacts ADD CONSTRAINT fk_contact_type
     FOREIGN KEY IF NOT EXISTS fk_contact_type (type_id) REFERENCES location_types(id);
+
+ALTER TABLE contacts ADD COLUMN IF NOT EXISTS kind VARCHAR(20) CHECK (kind IN ('person','organization'));
+
+CREATE TABLE IF NOT EXISTS contact_persons (
+    contact_id INT PRIMARY KEY,
+    given_names VARCHAR(255),
+    call_name VARCHAR(255),
+    surname VARCHAR(255),
+    nickname VARCHAR(255),
+    birth_surname VARCHAR(255),
+    former_names VARCHAR(255),
+    birth_date VARCHAR(255),
+    birthplace VARCHAR(255),
+    name_day VARCHAR(255),
+    death_date DATE,
+    native_language VARCHAR(255),
+    hobbies VARCHAR(255),
+    occupations VARCHAR(255),
+    FOREIGN KEY (contact_id) REFERENCES contacts(id)
+);
+
+CREATE TABLE IF NOT EXISTS contact_organizations (
+    contact_id INT PRIMARY KEY,
+    legal_name VARCHAR(255),
+    organization_type VARCHAR(255),
+    trading_names VARCHAR(255),
+    business_id VARCHAR(255),
+    website VARCHAR(255),
+    iban VARCHAR(255),
+    customer_reference VARCHAR(255),
+    FOREIGN KEY (contact_id) REFERENCES contacts(id)
+);
+
+CREATE TABLE IF NOT EXISTS contact_context (
+    contact_id INT PRIMARY KEY,
+    preferred_channel VARCHAR(255),
+    communication_language VARCHAR(255),
+    roles VARCHAR(255),
+    first_meeting VARCHAR(255),
+    first_met_on DATE,
+    contact_frequency VARCHAR(255),
+    last_contact_on DATE,
+    FOREIGN KEY (contact_id) REFERENCES contacts(id)
+);
+
+CREATE TABLE IF NOT EXISTS contact_channels (
+    contact_id INT NOT NULL,
+    position_index INTEGER NOT NULL,
+    kind VARCHAR(255) NOT NULL,
+    label VARCHAR(255),
+    value VARCHAR(255) NOT NULL,
+    PRIMARY KEY (contact_id, position_index),
+    FOREIGN KEY (contact_id) REFERENCES contacts(id)
+);
+
+CREATE TABLE IF NOT EXISTS contact_addresses (
+    contact_id INT NOT NULL,
+    position_index INTEGER NOT NULL,
+    location_id INT NOT NULL,
+    label VARCHAR(255),
+    starts_on DATE,
+    ends_on DATE,
+    PRIMARY KEY (contact_id, position_index),
+    FOREIGN KEY (contact_id) REFERENCES contacts(id),
+    FOREIGN KEY (location_id) REFERENCES locations(id)
+);
+
+CREATE TABLE IF NOT EXISTS contact_relations (
+    contact_id INT NOT NULL,
+    position_index INTEGER NOT NULL,
+    related_id INT NOT NULL,
+    kind VARCHAR(255) NOT NULL,
+    label VARCHAR(255),
+    starts_on DATE,
+    ends_on DATE,
+    PRIMARY KEY (contact_id, position_index),
+    FOREIGN KEY (contact_id) REFERENCES contacts(id),
+    FOREIGN KEY (related_id) REFERENCES contacts(id)
+);
 
 CREATE TABLE IF NOT EXISTS documents (
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -155,3 +235,28 @@ CREATE TABLE IF NOT EXISTS document_links (
 
 CREATE INDEX IF NOT EXISTS idx_document_links_document_ref ON document_links(document_ref);
 CREATE INDEX IF NOT EXISTS idx_document_links_target_ref ON document_links(target_ref);
+
+CREATE TABLE IF NOT EXISTS countries (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    code CHAR(2) NOT NULL UNIQUE,
+    name_fi VARCHAR(50) NOT NULL UNIQUE,
+    name_en VARCHAR(50) NOT NULL UNIQUE
+);
+
+INSERT IGNORE INTO countries (code, name_fi, name_en) VALUES ('FI', 'Suomi', 'Finland');
+
+CREATE TABLE IF NOT EXISTS postal_codes (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    country_code CHAR(2) NOT NULL,
+    postcode VARCHAR(20) NOT NULL,
+    city VARCHAR(100) NOT NULL,
+    FOREIGN KEY (country_code) REFERENCES countries(code),
+    UNIQUE (country_code, postcode)
+);
+
+CREATE TABLE IF NOT EXISTS location_postal_codes (
+    location_id INT PRIMARY KEY,
+    postal_code_id INT NOT NULL,
+    FOREIGN KEY (location_id) REFERENCES locations(id),
+    FOREIGN KEY (postal_code_id) REFERENCES postal_codes(id)
+);
