@@ -1,13 +1,16 @@
 from pyintapi.core.settings import get_settings
 from pyintdb.core.db import db_cursor
 from pyintdb.core.system_names import make_system_name
+from pyintdb.repositories.contact_card import read_card, write_card
 
 
 FUEL_STATION_GROUP = "fuel_stations"
 CONTACT_FIELDS = """
-    SELECT c.id, c.name, c.email, c.phone, c.note, c.type_id,
+    SELECT c.id, c.kind, c.name, p.given_names, p.call_name, p.surname, p.nickname, p.birth_surname, p.former_names, o.legal_name, o.trading_names, c.email, c.phone, c.note, c.type_id,
            COALESCE(t.display_name, t.name) AS contact_type
     FROM contacts AS c LEFT JOIN location_types AS t ON t.id = c.type_id
+    LEFT JOIN contact_persons p ON p.contact_id=c.id
+    LEFT JOIN contact_organizations o ON o.contact_id=c.id
 """
 
 
@@ -17,6 +20,12 @@ class RegistryRepository:
             cur.execute(CONTACT_FIELDS + "WHERE c.id = ? AND c.user_id = ? AND c.status_id <> 4", (contact_id, user_id))
             return cur.fetchone()
 
+    def contact_card(self, user_id: int, contact_id: int) -> dict | None:
+        with db_cursor(get_settings().db_main) as cur:
+            cur.execute(CONTACT_FIELDS + "WHERE c.id=? AND c.user_id=? AND c.status_id<>4", (contact_id, user_id))
+            row = cur.fetchone()
+            return read_card(cur, row, user_id) if row else None
+
     def list_contacts(self, user_id: int) -> list[dict]:
         with db_cursor(get_settings().db_main) as cur:
             cur.execute(CONTACT_FIELDS + "WHERE c.user_id = ? AND c.status_id != 4 ORDER BY c.name, c.id", (user_id,))
@@ -25,6 +34,7 @@ class RegistryRepository:
     def save_contact(
         self, user_id: int, name: str, email: str | None, phone: str | None, note: str | None,
         type_id: int | None = None, *, contact_id: int | None = None, replace_type: bool = True,
+        kind: str | None = None, sections: dict | None = None,
     ) -> dict | None:
         settings = get_settings()
         with db_cursor(settings.db_main) as cur:
@@ -40,7 +50,14 @@ class RegistryRepository:
                         type_id = CASE WHEN ? THEN ? ELSE type_id END, updated_at = CURRENT_TIMESTAMP
                     WHERE id = ? AND user_id = ? AND status_id != 4
                 """, (name, email, phone, note, replace_type, type_id, contact_id, user_id))
-            cur.execute(CONTACT_FIELDS + "WHERE c.id = ? AND c.user_id = ? AND c.status_id != 4", (contact_id, user_id))
+            cur.execute("SELECT kind FROM contacts WHERE id=? AND user_id=? AND status_id<>4", (contact_id, user_id))
+            row = cur.fetchone()
+            if not row:
+                return None
+            if kind is not None:
+                cur.execute("UPDATE contacts SET kind=? WHERE id=? AND user_id=?", (kind, contact_id, user_id))
+            write_card(cur, contact_id, user_id, kind or row["kind"], sections or {})
+            cur.execute(CONTACT_FIELDS + "WHERE c.id=? AND c.user_id=?", (contact_id, user_id))
             return cur.fetchone()
 
     def remove_contact(self, user_id: int, contact_id: int) -> bool:
@@ -50,6 +67,60 @@ class RegistryRepository:
                 WHERE id = ? AND user_id = ? AND status_id <> 4
             """, (contact_id, user_id))
             return cur.rowcount == 1
+
+    def list_countries(self):
+        with db_cursor(get_settings().db_main) as cur:
+            cur.execute("SELECT id, code, name_fi, name_en, code AS name FROM countries ORDER BY code")
+            return cur.fetchall()
+
+    def save_country(self, code, name_fi, name_en, record_id=None):
+        with db_cursor(get_settings().db_main) as cur:
+            lock = self._start_type_write(cur, get_settings().db_backend.lower() == "sqlite")
+            cur.execute("SELECT id, code, name_fi, name_en FROM countries ORDER BY id" + lock)
+            rows = cur.fetchall()
+            aliases = {v.casefold() for v in (code, name_fi, name_en)}
+            for row in rows:
+                if row["id"] == record_id:
+                    if row["code"] != code:
+                        raise ValueError("The country code cannot be changed.")
+                elif aliases.intersection(row[k].casefold() for k in ("code", "name_fi", "name_en")):
+                    raise ValueError("This country code or name is already in use.")
+            if record_id is None:
+                cur.execute("INSERT INTO countries (code, name_fi, name_en) VALUES (?, ?, ?)", (code, name_fi, name_en))
+                record_id = cur.lastrowid
+            elif any(r["id"] == record_id for r in rows):
+                cur.execute("UPDATE countries SET name_fi=?, name_en=? WHERE id=?", (name_fi, name_en, record_id))
+            else:
+                return None
+            return {"id": record_id}
+
+    def list_postal_codes(self):
+        with db_cursor(get_settings().db_main) as cur:
+            cur.execute("SELECT id, country_code, postcode, city, postcode AS name FROM postal_codes ORDER BY country_code, postcode")
+            return cur.fetchall()
+
+    def save_postal_code(self, country_code, postcode, city, record_id=None):
+        with db_cursor(get_settings().db_main) as cur:
+            lock = self._start_type_write(cur, get_settings().db_backend.lower() == "sqlite")
+            cur.execute("SELECT id FROM countries WHERE code=?" + lock, (country_code,))
+            if cur.fetchone() is None:
+                raise ValueError("Country was not found.")
+            cur.execute("SELECT id FROM postal_codes WHERE country_code=? AND postcode=?" + lock, (country_code, postcode))
+            duplicate = cur.fetchone()
+            if duplicate and duplicate["id"] != record_id:
+                raise ValueError("This postal code already exists for this country.")
+            if record_id is None:
+                cur.execute("INSERT INTO postal_codes (country_code, postcode, city) VALUES (?, ?, ?)", (country_code, postcode, city))
+                record_id = cur.lastrowid
+            else:
+                cur.execute("SELECT id FROM postal_codes WHERE id=?" + lock, (record_id,))
+                if cur.fetchone() is None:
+                    return None
+                cur.execute("UPDATE postal_codes SET country_code=?, postcode=?, city=? WHERE id=?", (country_code, postcode, city, record_id))
+                cur.execute("""UPDATE locations SET country=?, country_code=?, postcode=?, city=?
+                               WHERE id IN (SELECT location_id FROM location_postal_codes WHERE postal_code_id=?)""",
+                            (country_code, country_code, postcode, city, record_id))
+            return {"id": record_id}
 
     def list_addresses(self) -> list[dict]:
         with db_cursor(get_settings().db_main) as cur:
@@ -167,8 +238,41 @@ class RegistryRepository:
     ) -> dict | None:
         settings = get_settings()
         with db_cursor(settings.db_main) as cur:
+            sqlite = settings.db_backend.lower() == "sqlite"
+            lock = self._start_type_write(cur, sqlite)
             if type_id is not None:
-                self._require_type(cur, type_id, settings.db_backend.lower() == "sqlite")
+                self._require_type(cur, type_id, sqlite, lock=lock)
+            postal = None
+            country_code = None
+            legacy = None
+            if address_id is not None:
+                cur.execute("""SELECT country, country_code, postcode, city FROM locations
+                               WHERE id=? AND status_id <> 4""" + lock, (address_id,))
+                legacy = cur.fetchone()
+                if legacy is None:
+                    return None
+            same_geography = legacy and (country, postcode, city) == (
+                legacy["country"], legacy["postcode"], legacy["city"])
+            if same_geography:
+                country_code = legacy["country_code"]
+            if country:
+                cur.execute("SELECT code, name_fi, name_en FROM countries" + lock)
+                match = next((r for r in cur.fetchall() if country.casefold() in
+                              (v.casefold() for v in r.values())), None)
+                if match:
+                    country = country_code = match["code"]
+                    if postcode:
+                        cur.execute("SELECT id, city FROM postal_codes WHERE country_code=? AND postcode=?" + lock,
+                                    (country_code, postcode))
+                        postal = cur.fetchone()
+                        if not postal and not same_geography:
+                            raise ValueError("Add this postal code to the registry first.")
+                        if postal and city and city.casefold() != postal["city"].casefold():
+                            raise ValueError("The locality differs from the postal code registry.")
+                        if postal:
+                            city = postal["city"]
+                elif not same_geography:
+                    raise ValueError("Add this country to the registry first.")
             values = (name, address1, address2, postcode, city, country, type_id)
             if address_id is None:
                 cur.execute("""
@@ -184,6 +288,12 @@ class RegistryRepository:
                 """, (*values, address_id))
             cur.execute("SELECT id FROM locations WHERE id = ? AND status_id != 4", (address_id,))
             address = cur.fetchone()
+            if address is not None:
+                cur.execute("UPDATE locations SET country_code=? WHERE id=?", (country_code, address_id))
+                cur.execute("DELETE FROM location_postal_codes WHERE location_id=?", (address_id,))
+                if postal:
+                    cur.execute("INSERT INTO location_postal_codes (location_id, postal_code_id) VALUES (?, ?)",
+                                (address_id, postal["id"]))
             if address is not None and group_ids is not None:
                 self._replace_address_groups(cur, address_id, sorted(set(group_ids)))
             return address
@@ -220,8 +330,9 @@ class RegistryRepository:
             return ""
         return " FOR UPDATE"
 
-    def _require_type(self, cur, type_id: int, sqlite: bool) -> None:
-        lock = self._start_type_write(cur, sqlite)
+    def _require_type(self, cur, type_id: int, sqlite: bool, *, lock: str | None = None) -> None:
+        if lock is None:
+            lock = self._start_type_write(cur, sqlite)
         cur.execute("SELECT id FROM location_types WHERE id = ? AND status_id <> 4" + lock, (type_id,))
         if cur.fetchone() is None:
             raise ValueError("Registry type was not found.")

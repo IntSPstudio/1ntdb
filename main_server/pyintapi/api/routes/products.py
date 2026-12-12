@@ -1,6 +1,9 @@
-from fastapi import APIRouter, Depends
+from typing import Annotated
 
-from pyintapi.core.auth import require_current_user, require_local_or_current_user
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import Field
+
+from pyintapi.core.auth import require_local_or_current_user
 from pyintapi.models.products import ProductInput, ProductLookupResponse, ProductSummary
 from pyintapi.services.product_service import (
     create_product,
@@ -9,14 +12,23 @@ from pyintapi.services.product_service import (
     list_products,
     update_product,
 )
+from pyintdb.repositories.product_details import product_options
 
 router = APIRouter(prefix="/api/products", tags=["products"], dependencies=[Depends(require_local_or_current_user)])
 
 
 @router.get("", response_model=list[ProductSummary])
 @router.get("/", response_model=list[ProductSummary])
-def products() -> list[ProductSummary]:
-    return list_products()
+def products(
+    category_id: Annotated[list[Annotated[int, Field(gt=0, le=2147483647)]] | None, Query(max_length=100)] = None,
+    deposit_cents: Annotated[int | None, Query(gt=0, le=2147483647)] = None,
+) -> list[ProductSummary]:
+    return list_products(category_id, deposit_cents)
+
+
+@router.get("/catalog/options")
+def catalog_options() -> dict:
+    return product_options()
 
 
 @router.post("", response_model=ProductSummary)
@@ -25,7 +37,10 @@ def product_create(
     data: ProductInput,
     _user: dict = Depends(require_local_or_current_user),
 ) -> ProductSummary:
-    return create_product(data)
+    try:
+        return create_product(data)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @router.put("/{product_id}", response_model=ProductSummary)
@@ -34,7 +49,10 @@ def product_update(
     data: ProductInput,
     _user: dict = Depends(require_local_or_current_user),
 ) -> ProductSummary:
-    return update_product(product_id, data)
+    try:
+        return update_product(product_id, data)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @router.delete("/{product_id}", status_code=204, dependencies=[Depends(require_local_or_current_user)])

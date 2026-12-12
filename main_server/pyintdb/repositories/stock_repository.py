@@ -1,5 +1,44 @@
+import sqlite3
+from contextlib import contextmanager
+from datetime import date, timedelta
+from decimal import Decimal, ROUND_HALF_UP
+
 from pyintapi.core.settings import get_settings
-from pyintdb.core.db import DatabaseUnavailable, db_cursor
+from pyintdb.repositories.product_repository import ProductRepository, _decode_extra_data, _encode_extra_data
+from pyintdb.repositories.prefix_repository import PrefixRepository
+from pyintdb.core.weights import GRAMS_PER_UNIT
+from pyintdb.core.db import DatabaseUnavailable, db_cursor, mariadb
+
+
+
+
+def _weight_in_unit(value, source: str, target: str) -> float:
+    weight = Decimal(str(value))
+    if not weight.is_finite() or weight < 0:
+        raise ValueError("Weight must be finite and nonnegative.")
+    if source != target:
+        if source not in GRAMS_PER_UNIT or target not in GRAMS_PER_UNIT:
+            raise ValueError(f"Cannot convert weight from {source} to {target}.")
+        weight = weight * GRAMS_PER_UNIT[source] / GRAMS_PER_UNIT[target]
+    if weight >= Decimal("999999999.9995"):
+        raise ValueError("Weight exceeds the supported range.")
+    return float(weight.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP))
+
+
+class DuplicateSerialNumber(Exception):
+    pass
+
+
+@contextmanager
+def stock_write(database):
+    errors = (sqlite3.IntegrityError, mariadb.IntegrityError) if mariadb else (sqlite3.IntegrityError,)
+    try:
+        with db_cursor(database) as cur:
+            yield cur
+    except errors as exc:
+        if "stock_items.serial_number" in str(exc) or "uq_stock_product_serial" in str(exc):
+            raise DuplicateSerialNumber("This product already has an item with that serial number.") from exc
+        raise
 
 
 class StockLocationNotFound(RuntimeError):
@@ -18,7 +57,7 @@ def parse_public_ref_id(value: str, expected_prefix: str | None = None) -> int:
 def stock_address_id(location_ref: str | None) -> int | None:
     if not location_ref:
         return None
-    value = location_ref[5:] if location_ref.startswith("9005-") else location_ref
+    value = location_ref[5:] if "-" in location_ref and location_ref.startswith(PrefixRepository().entity_prefix("location") + "-") else location_ref
     if not value.isascii() or not value.isdigit():
         return None
     address_id = int(value)
@@ -80,18 +119,39 @@ class StockRepository:
         if all_addresses:
             cur.execute(query + " ORDER BY id LIMIT 2" + lock, (name,))
         elif address_id is not None:
-            cur.execute(query + " AND location_ref IN (?, ?) ORDER BY id" + lock, (name, str(address_id), f"9005-{address_id}"))
+            cur.execute(query + " AND location_ref IN (?, ?) ORDER BY id" + lock, (name, str(address_id), f"{PrefixRepository().entity_prefix('location')}-{address_id}"))
         else:
             cur.execute(query + " AND COALESCE(location_ref, '') = ? ORDER BY id" + lock, (name, location_ref or ""))
         return cur.fetchall()
 
-    def update_status(self, stock_item_id: int, status_id: int) -> dict:
+    def update_status(self, stock_item_id: int, status_id: int, details=None) -> dict:
         settings = get_settings()
-        with db_cursor(settings.db_products) as cur:
-            cur.execute("SELECT id FROM stock_items WHERE id = ? AND status_id != 4", (stock_item_id,))
-            if cur.fetchone() is None:
+        with stock_write(settings.db_products) as cur:
+            lock = self._start_location_write(cur, settings.db_backend.lower() == "sqlite")
+            cur.execute("SELECT * FROM stock_items WHERE id = ? AND status_id != 4" + lock, (stock_item_id,))
+            item = cur.fetchone()
+            if item is None:
                 raise ValueError("Inventory item was not found.")
-            cur.execute("UPDATE stock_items SET status_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (status_id, stock_item_id))
+            if details is not None:
+                if "expiry_date" in details and details["expiry_date"] != str(item["expiry_date"] or ""):
+                    item["expiry_estimated"] = False
+                if "manufacturer" in details:
+                    item["manufacturer_brand_id"] = ProductRepository()._get_or_create_brand(cur, details["manufacturer"])
+                item.update(details)
+                extra = _decode_extra_data(item["extra_data"]) or {}
+                for field in ("tare_weight", "made_in", "raw_material_countries"):
+                    if field in details:
+                        extra[field] = details[field]
+                cur.execute("""UPDATE stock_items SET info=?, note=?, batch_number=?, serial_number=?,
+                               manufactured_at=?, purchased_at=?, extra_data=?, packaged_at=?, expiry_type=?,
+                               condition_name=?, manufacturer_brand_id=?, expiry_date=?, expiry_estimated=? WHERE id=?""",
+                            (item["info"], item["note"], item["batch_number"], item["serial_number"],
+                             item["manufactured_at"], item["purchased_at"], _encode_extra_data(extra),
+                             item["packaged_at"], item["expiry_type"], item["condition_name"], item["manufacturer_brand_id"],
+                             item["expiry_date"], item["expiry_estimated"], stock_item_id))
+            if item["status_id"] != status_id:
+                cur.execute("UPDATE stock_items SET status_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (status_id, stock_item_id))
+                cur.execute("INSERT INTO stock_status_log (stock_item_id, status_id) VALUES (?, ?)", (stock_item_id, status_id))
             return {"id": stock_item_id, "status_id": status_id}
 
     def update_location(self, stock_item_id: int, location_name: str | None = None, *, location_id: int | None = None) -> dict:
@@ -123,8 +183,8 @@ class StockRepository:
         query = """
             SELECT
                 si.id,
-                si.status_id,
-                si.product_id,
+                si.status_id, si.class_prefix, si.category_id, cat.name AS category,
+                si.product_id, si.batch_number, si.serial_number, si.manufactured_at, si.purchased_at, si.packaged_at, si.expiry_type,
                 p.name AS product_name,
                 b.name AS manufacturer,
                 si.stock_location_id,
@@ -133,22 +193,42 @@ class StockRepository:
                 qu.symbol AS quantity_unit,
                 si.measured_weight,
                 u.symbol AS weight_unit,
+                latest.measured_weight AS last_weighed_value,
+                latest_unit.symbol AS last_weighed_unit,
+                si.expiry_date, si.expiry_estimated,
                 si.condition_name,
-                si.info,
+                si.info, si.extra_data, p.made_in AS catalog_country, p.extra_data AS catalog_extra,
                 si.note
             FROM stock_items si
+            LEFT JOIN categories cat ON cat.id = si.category_id
             JOIN products p ON p.id = si.product_id
             LEFT JOIN brands b ON b.id = si.manufacturer_brand_id
             LEFT JOIN stock_locations sl ON sl.id = si.stock_location_id
             LEFT JOIN units qu ON qu.id = si.quantity_unit_id
             LEFT JOIN units u ON u.id = si.weight_unit_id
+            LEFT JOIN stock_weight_log latest ON latest.id = (
+                SELECT log.id FROM stock_weight_log log
+                WHERE log.stock_item_id = si.id AND log.status_id != 4
+                ORDER BY log.measured_at DESC, log.id DESC LIMIT 1
+            )
+            LEFT JOIN units latest_unit ON latest_unit.id = latest.weight_unit_id
             WHERE si.status_id != 4
             ORDER BY si.id DESC
         """
         try:
             with db_cursor(settings.db_products) as cur:
                 cur.execute(query)
-                return cur.fetchall()
+                items = cur.fetchall()
+                for item in items:
+                    origins = _decode_extra_data(item.pop("extra_data")) or {}
+                    catalog = _decode_extra_data(item.pop("catalog_extra")) or {}
+                    tare = origins.get("tare_weight")
+                    item["tare_weight"] = tare
+                    gross = item["measured_weight"]
+                    item["contents_weight"] = round(float(gross) - float(tare), 3) if gross is not None and tare is not None else None
+                    item["made_in"] = origins.get("made_in", item.pop("catalog_country"))
+                    item["raw_material_countries"] = origins.get("raw_material_countries", catalog.get("raw_material_countries", []))
+                return items
         except DatabaseUnavailable:
             return []
 
@@ -163,20 +243,58 @@ class StockRepository:
         quantity_unit: str | None = None,
         condition_name: str | None = None,
         note: str | None = None,
+        class_prefix: str | None = None,
+        subcategory: str | None = None,
+        expiry_date: date | None = None,
+        tare_weight: float | None = None,
+        inherit_tare: bool = True,
+        metadata: dict | None = None,
+        batch_number=None, serial_number=None, manufactured_at=None, purchased_at=None,
     ) -> dict:
         settings = get_settings()
-        product_id = parse_public_ref_id(product_ref, "9001")
+        stock_prefix = PrefixRepository().entity_prefix("stock_item")
+        product_id = parse_public_ref_id(product_ref)
         try:
-            with db_cursor(settings.db_products) as cur:
+            with stock_write(settings.db_products) as cur:
                 product = self._get_product_defaults(cur, product_id)
                 if product is None:
                     raise ValueError(f"Product was not found: {product_ref}")
+                prefix = product["issued_prefix"] or PrefixRepository().product_prefix()
+                parse_public_ref_id(product_ref, prefix)
                 if stock_location_id is not None and self._get_location(cur, stock_location_id) is None:
                     raise StockLocationNotFound("Stock location was not found.")
 
+                category_id = product["category_id"]
+                if not class_prefix:
+                    ancestor_id = category_id
+                    seen = set()
+                    while ancestor_id is not None and ancestor_id not in seen:
+                        seen.add(ancestor_id)
+                        cur.execute("SELECT public_prefix, parent_id FROM categories WHERE id = ?", (ancestor_id,))
+                        ancestor = cur.fetchone()
+                        if ancestor is None:
+                            break
+                        if ancestor["public_prefix"]:
+                            class_prefix = ancestor["public_prefix"]
+                            break
+                        ancestor_id = ancestor["parent_id"]
+                else:
+                    category_id = ProductRepository.classification(cur, class_prefix, subcategory)
+                days = product["default_shelf_life_days"]
+                estimated = expiry_date is None and days is not None
+                if estimated:
+                    try:
+                        expiry_date = date.today() + timedelta(days=days)
+                    except OverflowError as exc:
+                        raise ValueError("Shelf life exceeds the supported date range.") from exc
+                stored_expiry = expiry_date.isoformat() if expiry_date else None
                 selected_manufacturer_id = (
                     manufacturer_brand_id or product.get("default_manufacturer_brand_id")
                 )
+                metadata = metadata or {}
+                status_id = metadata.get("status_id", 1)
+                if "manufacturer" in metadata:
+                    selected_manufacturer_id = ProductRepository()._get_or_create_brand(cur, metadata["manufacturer"])
                 selected_quantity = (
                     quantity if quantity is not None else product.get("qty_value")
                 )
@@ -185,35 +303,60 @@ class StockRepository:
                     quantity_unit,
                     fallback_id=product.get("unit_id"),
                 )
+                defaults = _decode_extra_data(product["extra_data"]) or {}
+                default_unit = defaults.get("gross_weight_unit") or product["unit_symbol"]
+                if default_unit not in GRAMS_PER_UNIT:
+                    default_unit = "g"
+                weight_unit = (weight_unit or default_unit).strip().lower()
+                if weight_unit == "lbs":
+                    weight_unit = "lb"
+                if measured_weight is None and defaults.get("gross_weight") is not None:
+                    measured_weight = _weight_in_unit(defaults["gross_weight"], default_unit, weight_unit)
                 weight_unit_id = self._resolve_unit_id(cur, weight_unit)
+                origins = {"made_in": product["made_in"], "raw_material_countries": defaults.get("raw_material_countries", [])}
+                if tare_weight is None and inherit_tare and defaults.get("tare_weight") is not None:
+                    tare_weight = _weight_in_unit(defaults["tare_weight"], default_unit, weight_unit)
+                elif tare_weight is not None:
+                    tare_weight = _weight_in_unit(tare_weight, weight_unit, weight_unit)
+                for field in ("made_in", "raw_material_countries"):
+                    if field in metadata:
+                        origins[field] = metadata[field]
+                origins["tare_weight"] = tare_weight
                 cur.execute(
                     """
                     INSERT INTO stock_items (
-                        product_id,
+                        category_id, class_prefix, product_id,
                         stock_location_id,
                         manufacturer_brand_id,
                         current_quantity,
                         quantity_unit_id,
                         measured_weight,
                         weight_unit_id,
+                        expiry_date, expiry_estimated,
                         condition_name,
-                        note
+                        note, extra_data, batch_number, serial_number, manufactured_at, purchased_at,
+                        packaged_at, expiry_type, info, status_id
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
-                        product_id,
+                        category_id, class_prefix or prefix, product_id,
                         stock_location_id,
                         selected_manufacturer_id,
                         selected_quantity,
                         selected_quantity_unit_id,
                         measured_weight,
                         weight_unit_id,
+                        stored_expiry, estimated,
                         condition_name,
-                        note,
+                        note, _encode_extra_data(origins), batch_number, serial_number,
+                        manufactured_at.isoformat() if manufactured_at else None,
+                        purchased_at.isoformat() if purchased_at else None,
+                        metadata.get("packaged_at"), metadata.get("expiry_type"), metadata.get("info"), status_id,
                     ),
                 )
                 stock_item_id = cur.lastrowid
+                cur.execute("INSERT INTO stock_status_log (stock_item_id, status_id) VALUES (?, ?)", (stock_item_id, status_id))
                 if selected_quantity is not None:
                     self._insert_quantity_log(
                         cur,
@@ -237,8 +380,10 @@ class StockRepository:
         return {
             "created": True,
             "id": stock_item_id,
-            "ref": f"2008-{stock_item_id}" if stock_item_id is not None else None,
-            "product_ref": f"9001-{product_id}",
+            "ref": f"{stock_prefix}-{stock_item_id}" if stock_item_id is not None else None,
+            "product_ref": f"{prefix}-{product_id}",
+            "expiry_date": stored_expiry,
+            "expiry_estimated": estimated,
             "manufacturer_brand_id": selected_manufacturer_id,
             "current_quantity": selected_quantity,
             "quantity_unit": quantity_unit,
@@ -255,7 +400,9 @@ class StockRepository:
         note: str | None = None,
     ) -> dict:
         settings = get_settings()
-        stock_item_id = parse_public_ref_id(stock_item_ref, "2008")
+        log_prefix = PrefixRepository().entity_prefix("stock_quantity_log")
+        stock_prefix = PrefixRepository().entity_prefix("stock_item")
+        stock_item_id = parse_public_ref_id(stock_item_ref, stock_prefix)
         try:
             with db_cursor(settings.db_products) as cur:
                 unit_id = self._resolve_unit_id(cur, unit)
@@ -281,8 +428,8 @@ class StockRepository:
         return {
             "created": True,
             "id": quantity_log_id,
-            "ref": f"2011-{quantity_log_id}" if quantity_log_id is not None else None,
-            "stock_item_ref": f"2008-{stock_item_id}",
+            "ref": f"{log_prefix}-{quantity_log_id}" if quantity_log_id is not None else None,
+            "stock_item_ref": f"{stock_prefix}-{stock_item_id}",
             "quantity": quantity,
             "unit": unit,
             "event_type": event_type,
@@ -290,7 +437,8 @@ class StockRepository:
 
     def quantity_history(self, stock_item_ref: str) -> list[dict]:
         settings = get_settings()
-        stock_item_id = parse_public_ref_id(stock_item_ref, "2008")
+        stock_prefix = PrefixRepository().entity_prefix("stock_item")
+        stock_item_id = parse_public_ref_id(stock_item_ref, stock_prefix)
         query = """
             SELECT
                 sql.id,
@@ -321,18 +469,29 @@ class StockRepository:
         note: str | None = None,
     ) -> dict:
         settings = get_settings()
-        stock_item_id = parse_public_ref_id(stock_item_ref, "2008")
+        log_prefix = PrefixRepository().entity_prefix("stock_weight_log")
+        stock_prefix = PrefixRepository().entity_prefix("stock_item")
+        stock_item_id = parse_public_ref_id(stock_item_ref, stock_prefix)
         try:
             with db_cursor(settings.db_products) as cur:
-                weight_unit_id = self._resolve_unit_id(cur, weight_unit)
-                cur.execute(
-                    """
-                    UPDATE stock_items
-                    SET measured_weight = ?, weight_unit_id = ?
-                    WHERE id = ?
-                    """,
-                    (measured_weight, weight_unit_id, stock_item_id),
-                )
+                supplied = (weight_unit or "").strip().lower()
+                if supplied == "lbs":
+                    supplied = "lb"
+                supplied_id = self._resolve_unit_id(cur, supplied or "g")
+                # The first measurement establishes the unit for older items without one.
+                cur.execute("UPDATE stock_items SET weight_unit_id = COALESCE(weight_unit_id, ?) WHERE id = ?",
+                            (supplied_id, stock_item_id))
+                cur.execute("""SELECT si.weight_unit_id, fixed.symbol AS fixed_unit, supplied.symbol AS input_unit
+                               FROM stock_items si JOIN units fixed ON fixed.id = si.weight_unit_id
+                               JOIN units supplied ON supplied.id = ? WHERE si.id = ?""",
+                            (supplied_id, stock_item_id))
+                item = cur.fetchone()
+                if item is None:
+                    raise ValueError("Inventory item was not found.")
+                weight_unit_id = item["weight_unit_id"]
+                weight_unit = item["fixed_unit"]
+                measured_weight = _weight_in_unit(measured_weight, item["input_unit"] if supplied else weight_unit, weight_unit)
+                cur.execute("UPDATE stock_items SET measured_weight = ? WHERE id = ?", (measured_weight, stock_item_id))
                 weight_log_id = self._insert_weight_log(
                     cur,
                     stock_item_id,
@@ -346,15 +505,16 @@ class StockRepository:
         return {
             "created": True,
             "id": weight_log_id,
-            "ref": f"2010-{weight_log_id}" if weight_log_id is not None else None,
-            "stock_item_ref": f"2008-{stock_item_id}",
+            "ref": f"{log_prefix}-{weight_log_id}" if weight_log_id is not None else None,
+            "stock_item_ref": f"{stock_prefix}-{stock_item_id}",
             "measured_weight": measured_weight,
             "weight_unit": weight_unit,
         }
 
     def weight_history(self, stock_item_ref: str) -> list[dict]:
         settings = get_settings()
-        stock_item_id = parse_public_ref_id(stock_item_ref, "2008")
+        stock_prefix = PrefixRepository().entity_prefix("stock_item")
+        stock_item_id = parse_public_ref_id(stock_item_ref, stock_prefix)
         query = """
             SELECT
                 swl.id,
@@ -379,7 +539,8 @@ class StockRepository:
     def _get_product_defaults(self, cur, product_id: int) -> dict | None:
         cur.execute(
             """
-            SELECT id, default_manufacturer_brand_id, qty_value, unit_id
+            SELECT id, category_id, issued_prefix, default_manufacturer_brand_id, default_shelf_life_days, qty_value, unit_id, made_in, extra_data,
+                   (SELECT symbol FROM units WHERE units.id = products.unit_id) AS unit_symbol
             FROM products
             WHERE id = ?
               AND status_id != 4

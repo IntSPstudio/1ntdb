@@ -1,0 +1,265 @@
+CREATE TABLE IF NOT EXISTS accounts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    status_id INTEGER DEFAULT 1,
+    name VARCHAR(160) NOT NULL,
+    account_type VARCHAR(60),
+    currency CHAR(3) DEFAULT 'EUR',
+    info TEXT,
+    note TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS transaction_class_defaults (
+    class_code INTEGER PRIMARY KEY,
+    group_name VARCHAR(80) NOT NULL,
+    name VARCHAR(160) NOT NULL,
+    info TEXT
+);
+
+INSERT INTO transaction_class_defaults (class_code, group_name, name, info) VALUES
+(1, 'System', 'Reserve', NULL),
+(2, 'System', 'Service', NULL),
+(3, 'Main', 'Transfers between own accounts', 'Record the amount moved from one account to another'),
+(4, 'Main', 'Primary payments', 'Rent, phone plan'),
+(5, 'Main', 'Bank transfers to others', 'For example, a payment to an individual'),
+(6, 'Main', 'Secondary payments and transfers', 'Deposits, lottery payments'),
+(7, 'Main', 'Loans / installments / financing', 'High priority'),
+(8, 'Main', 'Loans / installments / financing', 'Other'),
+(10, 'Service', 'CoFi', 'Expenses'),
+(11, 'Service', 'CoFi', 'Calculated income'),
+(12, 'Service', 'CoFi', 'Income taken into account'),
+(15, 'Service', 'C115', 'Subscription service'),
+(52, 'Income', 'Salary', 'Income from regular employment'),
+(54, 'Income', 'Pay', 'Income from independent work'),
+(58, 'Income', 'Cash', 'Cash received'),
+(59, 'Income', 'Cash', 'Cash deposited into an account'),
+(61, 'Income', 'Refunds', 'Products and contracts'),
+(62, 'Income', 'Bottle deposit refunds', 'Returnable bottles'),
+(64, 'Income', 'Loyalty bonus', 'For example, an S Group bonus'),
+(70, 'Costs', 'Purchases pending review', 'Review later'),
+(71, 'Costs', 'Purchase total', 'Entire receipt'),
+(72, 'Costs', 'Retail purchases', 'Everyday goods and other shopping'),
+(74, 'Costs', 'Groceries', 'Includes treats'),
+(76, 'Costs', 'Dining out', 'Restaurant expenses, with delivery fees classified separately'),
+(78, 'Costs', 'Delivery fees', 'Online purchases'),
+(81, 'Costs', 'Entertainment', 'Movies, events and similar purchases'),
+(86, 'Costs', 'Vehicle refueling / charging', NULL),
+(91, 'Costs', 'Credit costs', 'Credit cards'),
+(200, 'Masters', 'FiCo group class', NULL),
+(510, 'Budget', 'Provisional budget estimate', NULL)
+ON CONFLICT(class_code) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS transaction_classes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    status_id INTEGER DEFAULT 1,
+    class_code INTEGER,
+    group_name VARCHAR(80),
+    info TEXT,
+    name VARCHAR(160) NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS budgets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    status_id INTEGER DEFAULT 1,
+    name VARCHAR(160) NOT NULL,
+    starts_on DATE,
+    starts_time TIME,
+    ends_on DATE,
+    ends_time TIME,
+    currency CHAR(3) DEFAULT 'EUR',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS budget_categories (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    status_id INTEGER DEFAULT 1,
+    name VARCHAR(160) NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS budget_allocations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    status_id INTEGER DEFAULT 1,
+    budget_id INTEGER NOT NULL REFERENCES budgets(id),
+    category_id INTEGER NOT NULL REFERENCES budget_categories(id),
+    amount_minor BIGINT NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS recurring_payments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    status_id INTEGER DEFAULT 1,
+    title VARCHAR(255) NOT NULL,
+    account_id INTEGER REFERENCES accounts(id),
+    amount_minor BIGINT NOT NULL,
+    currency CHAR(3) DEFAULT 'EUR',
+    next_due_on DATE,
+    next_due_time TIME,
+    schedule_note TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    status_id INTEGER DEFAULT 1,
+    title VARCHAR(255) NOT NULL,
+    counterparty VARCHAR(255),
+    order_type VARCHAR(32) CHECK (order_type IN ('online_purchase', 'pickup_delivery', 'shipped_sale')),
+    planned_on DATE,
+    planned_time TIME,
+    ordered_on DATE,
+    ordered_time TIME,
+    handling_on DATE,
+    handling_time TIME,
+    completed_on DATE,
+    completed_time TIME,
+    arrived_on DATE,
+    arrived_time TIME,
+    expected_on DATE,
+    expected_time TIME,
+    note TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE VIEW IF NOT EXISTS order_timeline AS
+SELECT id, user_id, status_id, order_type, title, counterparty, note,
+       COALESCE(planned_on, DATE(created_at)) AS pv1,
+       ordered_on AS pv2,
+       handling_on AS pv3,
+       completed_on AS pv4,
+       CASE WHEN order_type = 'shipped_sale' THEN arrived_on ELSE expected_on END AS pv5,
+       CASE WHEN planned_on IS NULL THEN TIME(created_at) ELSE planned_time END AS pv1_time,
+       ordered_time AS pv2_time,
+       handling_time AS pv3_time,
+       completed_time AS pv4_time,
+       CASE WHEN order_type = 'shipped_sale' THEN arrived_time ELSE expected_time END AS pv5_time
+FROM orders;
+
+CREATE TABLE IF NOT EXISTS order_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    status_id INTEGER DEFAULT 1,
+    order_id INTEGER NOT NULL REFERENCES orders(id),
+    description VARCHAR(255) NOT NULL,
+    product_ref VARCHAR(30),
+    quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity > 0),
+    unit_price_minor BIGINT,
+    currency CHAR(3) DEFAULT 'EUR',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS order_tracking (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    status_id INTEGER DEFAULT 1,
+    order_id INTEGER NOT NULL REFERENCES orders(id),
+    carrier VARCHAR(160),
+    tracking_number VARCHAR(160),
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS order_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    status_id INTEGER DEFAULT 1,
+    order_id INTEGER NOT NULL REFERENCES orders(id),
+    event_type VARCHAR(60) NOT NULL,
+    event_at DATETIME NOT NULL,
+    note TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS receipts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    status_id INTEGER DEFAULT 1,
+    document_ref VARCHAR(30),
+    title VARCHAR(255) NOT NULL,
+    issued_on DATE,
+    issued_time TIME,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS flow (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    status_id INTEGER DEFAULT 1,
+    account_id INTEGER REFERENCES accounts(id),
+    event_at DATETIME,
+    amount REAL,
+    currency CHAR(3) DEFAULT 'EUR',
+    title VARCHAR(255),
+    info TEXT,
+    note TEXT,
+    event_type VARCHAR(32),
+    amount_minor BIGINT,
+    destination_account_id INTEGER REFERENCES accounts(id),
+    target_contact_id INTEGER,
+    -- Target ID: public reference of the contact in main.contacts.
+    target_ref VARCHAR(30),
+    target_name VARCHAR(255),
+    -- From: person, organization or bank sending the payment.
+    source_name VARCHAR(255),
+    -- Where: person, organization or bank receiving the payment.
+    destination_name VARCHAR(255),
+    -- DC: public reference of the subject, e.g. the vehicle being refueled.
+    related_ref VARCHAR(30),
+    -- Group: public reference of the project in work.projects.
+    group_ref VARCHAR(30),
+    class_id INTEGER REFERENCES transaction_classes(id),
+    -- Budget: local foreign key to finance.budgets.
+    budget_id INTEGER REFERENCES budgets(id),
+    recurring_payment_id INTEGER REFERENCES recurring_payments(id),
+    order_id INTEGER REFERENCES orders(id),
+    receipt_id INTEGER REFERENCES receipts(id),
+    planned_on DATE,
+    planned_time TIME,
+    paid_on DATE,
+    paid_time TIME,
+    due_on DATE,
+    due_time TIME,
+    sort_on DATE,
+    sort_time TIME,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_order_tracking_lookup
+    ON order_tracking (order_id, user_id, status_id, id);
+CREATE INDEX IF NOT EXISTS idx_order_progress_lookup
+    ON order_events (order_id, user_id, event_type, status_id, event_at, id);
+
+CREATE VIEW IF NOT EXISTS order_overview AS
+SELECT o.*, t.carrier, t.tracking_number,
+       e.note AS progress_note, e.event_at AS progress_at
+FROM order_timeline o
+LEFT JOIN order_tracking t ON t.id = (
+    SELECT tr.id FROM order_tracking tr
+    WHERE tr.order_id = o.id AND tr.user_id = o.user_id AND tr.status_id = 1
+    ORDER BY tr.id DESC LIMIT 1
+)
+LEFT JOIN order_events e ON e.id = (
+    SELECT ev.id FROM order_events ev
+    WHERE ev.order_id = o.id AND ev.user_id = o.user_id
+      AND ev.status_id = 1 AND ev.event_type = 'progress'
+    ORDER BY ev.event_at DESC, ev.id DESC LIMIT 1
+);

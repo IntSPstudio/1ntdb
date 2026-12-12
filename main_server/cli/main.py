@@ -1,14 +1,22 @@
+from datetime import datetime
+from dataclasses import asdict
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 import click
 
+from pyintapi import __version__
+from pyintapi.core.view_registry import VIEWS
 from cli.configure import configure_mariadb, configure_sqlite
 from pyintapi.services.journal_service import add_journal_entry
 from pyintapi.services.lookup_service import lookup_value
 from pyintapi.services.oppor_service import add_oppor_draw_ticket
-from pyintapi.services.product_service import get_product_by_identifier, list_products
+from pyintapi.models.products import ProductInput
+from pyintapi.services.product_service import create_product, get_product_by_identifier, list_products
+from pyintdb.repositories.settings_repository import SettingsRepository
+from pyintdb.repositories.product_details import product_options
 from pyintapi.services.stock_service import (
     add_stock_item,
     add_stock_quantity,
@@ -18,6 +26,9 @@ from pyintapi.services.stock_service import (
     list_stock_items,
 )
 from pyintdb.core.db import DatabaseUnavailable, initialize_configured_sqlite_databases
+
+
+from pyintdb.repositories.prefix_repository import PrefixRepository
 
 
 def print_json(data: Any) -> None:
@@ -32,8 +43,72 @@ def print_json(data: Any) -> None:
 
 
 @click.group()
+@click.version_option(version=__version__, prog_name="1ntdb")
 def main() -> None:
     """1ntdb command line interface."""
+
+
+@main.group(name="prefix")
+def prefix_group() -> None:
+    """Browse the public reference prefix registry."""
+
+
+@prefix_group.command(name="list")
+def prefix_list() -> None:
+    """List registered prefixes, including inactive entries."""
+    print_json(PrefixRepository().list_all())
+
+
+@prefix_group.command(name="show")
+@click.argument("prefix")
+def prefix_show(prefix: str) -> None:
+    """Show the target and status of a four-digit prefix."""
+    if not re.fullmatch(r"[0-9]{4}", prefix):
+        raise click.BadParameter("Use four digits, including leading zeros.")
+    row = PrefixRepository().get(prefix)
+    if row is None:
+        raise click.ClickException(f"Unknown prefix: {prefix}")
+    print_json(row)
+
+
+@prefix_group.command(name="add")
+@click.argument("prefix")
+@click.argument("entity")
+@click.argument("database")
+@click.argument("table")
+@click.option("--extension", help="Owner of an allocated extension block.")
+def prefix_add(prefix, entity, database, table, extension):
+    """Register a permanent prefix and its logical target."""
+    try:
+        PrefixRepository().register(prefix, entity, database, table, extension)
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(prefix)
+
+
+@prefix_group.command(name="install-extension")
+@click.argument("key")
+@click.option("--preferred", default=6000, type=int)
+def prefix_install_extension(key, preferred):
+    """Reserve a hundred prefixes for an extension and install known entries."""
+    try:
+        start = PrefixRepository().install_extension(key, preferred)
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(f"{key}: {start}-{start + 99}")
+
+
+@main.group(name="view")
+def view_group() -> None:
+    """Inspect built-in navigation destinations."""
+
+
+@view_group.command(name="list")
+@click.option("--surface", type=click.Choice(["portal", "prvex"]))
+def view_list(surface: str | None) -> None:
+    """List view references and required navigation context."""
+    print_json([dict(ref=view.ref, **asdict(view)) for view in VIEWS
+                if surface is None or view.surface == surface])
 
 
 @main.command(name="lookup")
@@ -74,6 +149,7 @@ def sqlite_init_command() -> None:
     """Create configured SQLite database files and tables."""
     try:
         paths = initialize_configured_sqlite_databases()
+        SettingsRepository().initialize_product_categories()
     except DatabaseUnavailable as exc:
         raise click.ClickException(str(exc)) from exc
 
@@ -112,9 +188,32 @@ def pdb_get_command(selector: str, target: str | None) -> None:
 
 
 @pdb_group.command(name="list")
-def pdb_list_command() -> None:
-    """List all products."""
-    print_json(list_products())
+@click.option("--category-id", multiple=True, type=click.IntRange(1, 2147483647))
+@click.option("--deposit-cents", type=click.IntRange(1, 2147483647))
+def pdb_list_command(category_id, deposit_cents) -> None:
+    """List products matching any selected category and the optional per-container deposit."""
+    if len(category_id) > 100:
+        raise click.UsageError("Select at most 100 categories.")
+    print_json(list_products(list(category_id), deposit_cents))
+
+
+@pdb_group.command(name="categories")
+@click.option("--prefix", help="Limit children to a main class.")
+@click.option("--search", default="")
+def pdb_categories(prefix, search):
+    """Find category IDs by Finnish, English or custom label."""
+    rows = SettingsRepository().list_product_category_records()
+    parents = {row["id"]: row["public_prefix"] for row in rows}
+    print_json([row for row in rows
+                if (not prefix or parents.get(row["parent_id"]) == prefix)
+                and any(search.casefold() in (row[key] or "").casefold()
+                        for key in ("name", "name_en", "name_fi", "system_name"))])
+
+
+@pdb_group.command(name="options")
+def pdb_options():
+    """List available product properties and deposit types."""
+    print_json(product_options())
 
 
 @pdb_group.command(name="find")
@@ -125,9 +224,14 @@ def pdb_find_command(identifier: str) -> None:
 
 
 @pdb_group.command(name="create")
-def pdb_create_command() -> None:
-    """Placeholder for the product creation wizard."""
-    click.echo("product creation wizard is not implemented yet")
+@click.argument("source", type=click.File("r", encoding="utf-8"), default="-")
+def pdb_create_command(source) -> None:
+    """Create one product from a ProductInput JSON file or stdin."""
+    try:
+        product = ProductInput.model_validate_json(source.read())
+        print_json(create_product(product))
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
 
 
 @pdb_group.group(name="brand")
@@ -183,6 +287,7 @@ def ast_list_command() -> None:
 @click.option("--quantity-unit", help="Quantity unit name or symbol, such as ml, l, g, kg, or pcs.")
 @click.option("--weight", type=float, help="Initial measured weight.")
 @click.option("--unit", help="Weight unit name or symbol, such as g, kg, or piece.")
+@click.option("--expiry-date", type=click.DateTime(formats=["%Y-%m-%d"]), help="Date printed on the package.")
 @click.option("--condition", "condition_name", help="Condition name.")
 @click.option("--note", help="Optional note.")
 def ast_add_command(
@@ -193,6 +298,7 @@ def ast_add_command(
     quantity_unit: str | None,
     weight: float | None,
     unit: str | None,
+    expiry_date: datetime | None,
     condition_name: str | None,
     note: str | None,
 ) -> None:
@@ -207,6 +313,7 @@ def ast_add_command(
                 quantity_unit=quantity_unit,
                 measured_weight=weight,
                 weight_unit=unit,
+                expiry_date=expiry_date.date() if expiry_date else None,
                 condition_name=condition_name,
                 note=note,
             )

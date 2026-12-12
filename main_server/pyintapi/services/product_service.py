@@ -2,12 +2,15 @@ from fastapi import HTTPException, status
 
 from pyintapi.models.products import ProductInput, ProductLookupResponse, ProductSummary
 from pyintdb.core.barcodes import compact_barcode, display_barcode
+from pyintdb.repositories.prefix_repository import PrefixRepository
+from pyintdb.core.weights import kilograms, litres, net_weight
 from pyintdb.repositories.product_repository import ProductRepository
 
 
-def list_products() -> list[ProductSummary]:
-    products = ProductRepository().list_all()
-    return [_to_summary(product) for product in products]
+def list_products(category_ids: list[int] | None = None, deposit_cents: int | None = None) -> list[ProductSummary]:
+    products = ProductRepository().list_all(category_ids, deposit_cents)
+    prefix = PrefixRepository().product_prefix() if any(not product.get("issued_prefix") for product in products) else None
+    return [_to_summary(product, prefix) for product in products]
 
 
 def create_product(data: ProductInput) -> ProductSummary:
@@ -16,7 +19,12 @@ def create_product(data: ProductInput) -> ProductSummary:
 
 
 def update_product(product_id: int, data: ProductInput) -> ProductSummary:
-    product = ProductRepository().update(product_id, data.model_dump())
+    values = data.model_dump()
+    for key in ("subcategory_ids", "deposit", "properties", "nutrition", "default_shelf_life_days",
+                "default_manufacturer", "category"):
+        if key not in data.model_fields_set:
+            values.pop(key)
+    product = ProductRepository().update(product_id, values)
     if product is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -30,18 +38,29 @@ def delete_product(product_id: int) -> None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product was not found.")
 
 
-def _to_summary(product: dict) -> ProductSummary:
-    public_id = product.get("public_id") or f"9001-{product['id']}"
+def _to_summary(product: dict, prefix: str | None = None) -> ProductSummary:
+    public_id = product.get("public_id") or f"{product.get('issued_prefix') or prefix or PrefixRepository().product_prefix()}-{product['id']}"
+    mass = net_weight(product.get('qty_value'), product.get('unit_symbol'), product.get('extra_data') or {})
     return ProductSummary(
+        class_prefix=product.get("class_prefix"),
+        subcategory_ids=product.get("subcategory_ids", []),
+        properties=product.get("properties", []),
+        deposit=product.get("deposit"),
+        nutrition=product.get("nutrition"),
+        volume_l=litres(product.get("qty_value"), product.get("unit_symbol")),
+        net_weight_kg=kilograms(*mass),
         id=product["id"],
         public_id=public_id,
         name=product["name"],
         brand=product.get("brand"),
+        default_manufacturer=product.get("default_manufacturer"),
         category=product.get("category"),
+        category_id=product.get("category_id"),
         identifier=compact_barcode(product["identifier"]) if product.get("identifier") else None,
         identifier_display=display_barcode(product.get("identifier"), product.get("identifier_type")),
         identifier_type=product.get("identifier_type"),
         unit_symbol=product.get("unit_symbol"),
+        default_shelf_life_days=product.get("default_shelf_life_days"),
         qty_value=product.get("qty_value"),
         default_budget_ref=product.get("default_budget_ref"),
         made_in=product.get("made_in"),

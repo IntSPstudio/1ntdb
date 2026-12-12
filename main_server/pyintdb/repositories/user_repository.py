@@ -8,7 +8,7 @@ class UserRepository:
         with db_cursor(settings.db_system) as cur:
             cur.execute("INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)", (username, password_hash, role))
             user_id = cur.lastrowid
-            cur.execute("INSERT INTO user_preferences (user_id) VALUES (?)", (user_id,))
+            cur.execute("INSERT INTO user_preferences (user_id, time_zone) VALUES (?, 'UTC')", (user_id,))
             cur.execute("SELECT id, username, role FROM users WHERE id=?", (user_id,))
             return cur.fetchone()
 
@@ -19,12 +19,13 @@ class UserRepository:
         if not username or not password:
             return
         with db_cursor(settings.db_system) as cur:
-            cur.execute("SELECT id FROM users WHERE username=? LIMIT 1", (username,))
+            # Reconfiguring an existing single-account installation must not add another admin.
+            cur.execute("SELECT id FROM users LIMIT 1")
             if cur.fetchone() is None:
                 from pyintapi.core.security import hash_password
                 cur.execute("INSERT INTO users (username, password_hash, role) VALUES (?, ?, 'admin')", (username, hash_password(password)))
                 user_id = cur.lastrowid
-                cur.execute("INSERT INTO user_preferences (user_id) VALUES (?)", (user_id,))
+                cur.execute("INSERT INTO user_preferences (user_id, time_zone) VALUES (?, 'UTC')", (user_id,))
 
     def get_by_username(self, username: str) -> dict | None:
         settings = get_settings()
@@ -79,9 +80,9 @@ class UserRepository:
             if row:
                 return row
             if settings.db_backend.lower() == "sqlite":
-                insert = "INSERT INTO user_preferences (user_id) VALUES (?) ON CONFLICT(user_id) DO NOTHING"
+                insert = "INSERT INTO user_preferences (user_id, time_zone) VALUES (?, 'UTC') ON CONFLICT(user_id) DO NOTHING"
             else:
-                insert = "INSERT INTO user_preferences (user_id) VALUES (?) ON DUPLICATE KEY UPDATE user_id = user_id"
+                insert = "INSERT INTO user_preferences (user_id, time_zone) VALUES (?, 'UTC') ON DUPLICATE KEY UPDATE user_id = user_id"
             cur.execute(insert, (user_id,))
             return self._find_preferences(cur, user_id)
 
@@ -93,24 +94,29 @@ class UserRepository:
         ui_scale: int | None = None,
         time_zone: str | None = None,
         fleet_consumption_unit: str | None = None,
+        date_format: str | None = None,
+        time_format: str | None = None,
         fleet_cost_unit: str | None = None,
+        default_currency: str | None = None,
     ) -> dict:
         self.get_preferences(user_id)
         with db_cursor(get_settings().db_system) as cur:
             cur.execute("""
                 UPDATE user_preferences SET theme = COALESCE(?, theme),
                     timtra_logged_in = COALESCE(?, timtra_logged_in), ui_scale = COALESCE(?, ui_scale),
+                    date_format = COALESCE(?, date_format),
+                    time_format = COALESCE(?, time_format),
                     time_zone = COALESCE(?, time_zone),
                     fleet_consumption_unit = COALESCE(?, fleet_consumption_unit),
-                    fleet_cost_unit = COALESCE(?, fleet_cost_unit), updated_at = CURRENT_TIMESTAMP
+                    fleet_cost_unit = COALESCE(?, fleet_cost_unit), default_currency = COALESCE(?, default_currency), updated_at = CURRENT_TIMESTAMP
                 WHERE user_id = ?
-            """, (theme, timtra_logged_in, ui_scale, time_zone, fleet_consumption_unit, fleet_cost_unit, user_id))
+            """, (theme, timtra_logged_in, ui_scale, date_format, time_format, time_zone, fleet_consumption_unit, fleet_cost_unit, default_currency, user_id))
             return self._find_preferences(cur, user_id)
 
     @staticmethod
     def _find_preferences(cur, user_id: int) -> dict | None:
         cur.execute("""
-            SELECT theme, timtra_logged_in, ui_scale, time_zone, fleet_consumption_unit, fleet_cost_unit
+            SELECT date_format, time_format, theme, timtra_logged_in, ui_scale, time_zone, fleet_consumption_unit, fleet_cost_unit, default_currency
             FROM user_preferences WHERE user_id = ?
         """, (user_id,))
         return cur.fetchone()

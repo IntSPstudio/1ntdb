@@ -1,7 +1,11 @@
 import re
 
+from dataclasses import asdict
+
+from pyintapi.core.view_registry import BY_REFERENCE, VIEW_PREFIX
 from pyintapi.models.lookup import LookupResponse, LookupTarget
 from pyintdb.core.barcodes import compact_barcode
+from pyintdb.repositories.prefix_repository import PrefixRepository
 from pyintdb.repositories.product_repository import ProductRepository
 from pyintdb.repositories.link_repository import LinkRepository
 
@@ -30,9 +34,18 @@ def lookup_value(value: str) -> LookupResponse:
         target = None
         if product:
             target = dict(database="products", table="products", id=product["id"],
-                          ref=f"9001-{product['id']}", title=product["name"])
+                          ref=f"{product.get('issued_prefix') or PrefixRepository().product_prefix()}-{product['id']}", title=product["name"])
     else:
         target = LinkRepository().resolve(value, value_type)
+        if target is None and (view := BY_REFERENCE.get(value)):
+            # Local installations may have assigned this number before it was reserved.
+            if PrefixRepository().get(VIEW_PREFIX) is None:
+                navigation = asdict(view)
+                navigation.pop("id")
+                title = " / ".join(part for part in (view.workspace, view.mode, view.action) if part)
+                return LookupResponse(found=True, input=value, type="view",
+                                      target=LookupTarget(id=view.id, ref=value, title=title, navigation=navigation))
+
     if target is None:
         return LookupResponse(
             found=False,

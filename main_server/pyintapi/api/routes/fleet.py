@@ -1,18 +1,28 @@
-from typing import Literal
+from typing import Annotated, Literal
 import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException
 
 from pyintapi.core.auth import require_local_or_current_user
-from pyintapi.models.fleet import FleetLookupInput, FuelInput, OdometerInput, VehicleInput, VehicleSummary
+from pyintapi.models.fleet import FleetLookupInput, FuelInput, StationPriceInput, OdometerInput, VehicleInput, VehicleSummary
 from pyintapi.services.fleet_service import (
-    create_vehicle, delete_vehicle, list_fuel_records, list_vehicles, record_fuel, update_vehicle,
+    create_vehicle, delete_vehicle, list_fuel_records, list_vehicles, list_station_prices, record_station_prices, record_fuel, update_vehicle,
 )
 from pyintdb.core.db import mariadb
 from pyintdb.repositories.fleet_repository import FleetNameConflict, FleetRepository
 from pyintdb.repositories.registry_repository import RegistryRepository
 
 router = APIRouter(prefix="/api/fleet", tags=["fleet"], dependencies=[Depends(require_local_or_current_user)])
+
+
+@router.get("/vehicles/{vehicle_id}/services")
+def vehicle_services(vehicle_id: int) -> list[dict]:
+    return FleetRepository().list_vehicle_services(vehicle_id)
+
+
+@router.get("/odometer")
+def odometer_records() -> list[dict]:
+    return FleetRepository().list_odometer_records()
 
 
 @router.post("/odometer", dependencies=[Depends(require_local_or_current_user)])
@@ -23,10 +33,10 @@ def odometer_create(data: OdometerInput) -> dict:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@router.post("/fuel", dependencies=[Depends(require_local_or_current_user)])
-def fuel_create(data: FuelInput) -> dict:
+@router.post("/fuel")
+def fuel_create(data: FuelInput, user: Annotated[dict, Depends(require_local_or_current_user)] = None) -> dict:
     try:
-        return record_fuel(data)
+        return record_fuel(data, int(user["sub"]) if user else None)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -34,6 +44,19 @@ def fuel_create(data: FuelInput) -> dict:
 @router.get("/fuel")
 def fuel_records() -> list[dict]:
     return list_fuel_records()
+
+
+@router.post("/station-prices", status_code=201)
+def station_prices_create(data: StationPriceInput, user: Annotated[dict, Depends(require_local_or_current_user)] = None) -> dict:
+    try:
+        return {"created": record_station_prices(data, int(user["sub"]) if user else None)}
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/station-prices")
+def station_prices() -> list[dict]:
+    return list_station_prices()
 
 
 @router.get("/fuel-stations")

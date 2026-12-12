@@ -2,6 +2,7 @@ import json
 import re
 from datetime import datetime, timezone
 
+from pyintdb.repositories.prefix_repository import PrefixRepository
 from pyintapi.core.settings import get_settings
 from pyintdb.core.system_names import compact_name_sql
 from pyintdb.core.db import DatabaseUnavailable, db_cursor
@@ -50,7 +51,7 @@ class FleetSelectionError(ValueError):
 
 
 def _vin_key(identifier: str) -> tuple[str, str | int]:
-    match = re.fullmatch(r"9840-([1-9][0-9]{0,9})", identifier.strip())
+    match = re.fullmatch(rf"{PrefixRepository().vin_prefix()}-([1-9][0-9]{{0,9}})", identifier.strip())
     if match:
         return "id", int(match[1])
     return "vin", identifier.strip().upper()
@@ -119,42 +120,90 @@ class FleetRepository:
             raise FleetSelectionError("Choose an existing energy source from Fleet settings.")
         return row
 
+    def record_station_prices(self, data: dict) -> int:
+        observed_at = _utc_timestamp(data["observed_at"])
+        with db_cursor(get_settings().db_fleet) as cur:
+            for item in data["prices"]:
+                source = self._energy_source(cur, item)
+                cur.execute("""INSERT INTO station_fuel_prices
+                               (address_id, energy_source_id, observed_at, unit_price, unit, currency, source)
+                               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                            (data["address_id"], source["id"], observed_at, str(item["unit_price"]),
+                             source["unit"], data["currency"], data["source"]))
+        return len(data["prices"])
+
+    def list_station_prices(self) -> list[dict]:
+        with db_cursor(get_settings().db_fleet) as cur:
+            cur.execute("""SELECT p.address_id, p.energy_source_id, es.name AS fuel_type, p.observed_at,
+                                  p.unit_price, p.unit, p.currency, p.source
+                           FROM station_fuel_prices p JOIN energy_sources es ON es.id=p.energy_source_id
+                           ORDER BY p.observed_at DESC, p.id DESC""")
+            rows = cur.fetchall()
+        for row in rows:
+            row["observed_at"] = _timestamp_with_zone(row["observed_at"])
+        return rows
+
     def list_fuel_records(self) -> list[dict]:
         settings = get_settings()
         with db_cursor(settings.db_fleet) as cur:
             cur.execute(
-                """SELECT f.id, f.vehicle_id, v.registration_number, f.fueled_at, f.fueled_at_is_utc,
-                          f.quantity, f.unit, COALESCE(es.name, f.fuel_type) AS fuel_type, f.energy_source_id, f.total_price, f.currency,
-                          f.location_ref, f.note, o.odometer_value, f.full_tank,
-                          f.trip_distance_km, f.consumption_l_per_100km, f.cost_per_km_eur
+                """SELECT f.id, f.vehicle_id, v.registration_number, f.fueled_at_utc,
+                          f.quantity, f.unit, COALESCE(es.name, f.fuel_type) AS fuel_type, f.energy_source_id, f.total_price, f.unit_price, f.currency,
+                          f.location_ref, f.note, o.odometer_value, o.unit AS odometer_unit, f.full_tank,
+                          f.trip_meter_unit, f.trip_meter_value, f.reported_consumption_l_per_100km, f.reported_cost_per_km_eur
                    FROM fuel_log f
                    LEFT JOIN energy_sources es ON es.id=f.energy_source_id
                    JOIN vehicles v ON v.id = f.vehicle_id
                    LEFT JOIN odometer_log o ON o.id = f.odometer_log_id
                    WHERE f.status_id != 4 AND v.status_id != 4
-                   ORDER BY f.fueled_at DESC, f.id DESC"""
+                   ORDER BY f.fueled_at_utc DESC, f.id DESC"""
             )
             records = cur.fetchall()
             for record in records:
-                if record.pop("fueled_at_is_utc"):
-                    record["fueled_at"] = _timestamp_with_zone(record["fueled_at"])
+                record["fueled_at_utc"] = _timestamp_with_zone(record["fueled_at_utc"])
             return records
 
     def _save_reading(self, cur, vehicle_id, value, recorded_at, source, note):
-        cur.execute("""UPDATE vehicles SET current_odometer_value=?, current_odometer_unit='km',
+        cur.execute("""SELECT COALESCE(vd.odometer_unit, 'km') AS unit FROM vehicles v
+                       LEFT JOIN vin_data vd ON vd.id=v.vin_data_id WHERE v.id=?""", (vehicle_id,))
+        unit = cur.fetchone()["unit"]
+        cur.execute("""UPDATE vehicles SET current_odometer_value=?, current_odometer_unit=?,
                           current_odometer_at=?, updated_at=CURRENT_TIMESTAMP
                        WHERE id=? AND (current_odometer_at IS NULL OR current_odometer_at < ?)
-                         AND (current_odometer_value IS NULL OR current_odometer_value <= ?)""",
-                    (value, recorded_at, vehicle_id, recorded_at, value))
+                         AND (current_odometer_value IS NULL OR current_odometer_value * CASE WHEN current_odometer_unit='mi' THEN 1.609344 ELSE 1 END
+                              <= ? * CASE WHEN ?='mi' THEN 1.609344 ELSE 1 END)""",
+                    (value, unit, recorded_at, vehicle_id, recorded_at, value, unit))
         cur.execute("SELECT current_odometer_at FROM vehicles WHERE id=?", (vehicle_id,))
         latest = cur.fetchone()["current_odometer_at"]
         if latest is None or datetime.fromisoformat(str(latest)) < datetime.fromisoformat(str(recorded_at)):
             raise ValueError("Odometer value cannot be lower than the latest reading.")
         cur.execute("""INSERT INTO odometer_log
                        (vehicle_id, odometer_value, unit, source, note, recorded_at)
-                       VALUES (?, ?, 'km', ?, ?, ?)""",
-                    (vehicle_id, value, source, note, recorded_at))
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    (vehicle_id, value, unit, source, note, recorded_at))
         return cur.lastrowid
+
+    def list_vehicle_services(self, vehicle_id: int) -> list[dict]:
+        with db_cursor(get_settings().db_fleet) as cur:
+            cur.execute("""SELECT s.service_type, s.service_status, s.planned_at, s.planned_odometer,
+                                  s.completed_at, s.completed_odometer, s.info, s.note
+                           FROM vehicle_services s JOIN vehicles v ON v.id = s.vehicle_id
+                           WHERE s.vehicle_id = ? AND s.status_id != 4 AND v.status_id != 4
+                           ORDER BY COALESCE(s.completed_at, s.planned_at, s.created_at) DESC, s.id DESC""",
+                        (vehicle_id,))
+            return cur.fetchall()
+
+    def list_odometer_records(self) -> list[dict]:
+        with db_cursor(get_settings().db_fleet) as cur:
+            cur.execute("""SELECT o.id, o.vehicle_id, v.registration_number, o.odometer_value,
+                                  o.unit, o.source, o.note, o.recorded_at
+                           FROM odometer_log o JOIN vehicles v ON v.id = o.vehicle_id
+                           WHERE o.status_id != 4 AND v.status_id != 4
+                           ORDER BY o.recorded_at DESC, o.id DESC""")
+            rows = cur.fetchall()
+            for row in rows:
+                row["recorded_at"] = _timestamp_with_zone(row["recorded_at"])
+            return rows
 
     def record_odometer(self, registration_number: str, odometer_value: int, note: str | None = None,
                         recorded_at_utc: datetime | None = None) -> dict:
@@ -166,7 +215,7 @@ class FleetRepository:
             if vehicle is None:
                 cur.execute("INSERT INTO vehicles (registration_number) VALUES (?)", (registration_number,))
                 vehicle_id = cur.lastrowid
-                cur.execute("UPDATE vehicles SET public_ref=? WHERE id=?", (f"9003-{vehicle_id}", vehicle_id))
+                cur.execute("UPDATE vehicles SET public_ref=? WHERE id=?", (f"{PrefixRepository().entity_prefix('vehicle')}-{vehicle_id}", vehicle_id))
             else:
                 vehicle_id = vehicle["id"]
             reading_id = self._save_reading(cur, vehicle_id, odometer_value, recorded_at, "log", note)
@@ -175,73 +224,42 @@ class FleetRepository:
 
     def record_fuel(self, data: dict) -> dict:
         settings = get_settings()
-        absolute_time = data.get("fueled_at_utc")
-        legacy_time = data.get("fueled_at")
-        is_utc = absolute_time is not None or not legacy_time
-        fueled_at = _utc_timestamp(absolute_time) if is_utc else legacy_time
+        fueled_at = _utc_timestamp(data.get("fueled_at_utc"))
         with db_cursor(settings.db_fleet) as cur:
             cur.execute("SELECT id, current_odometer_value FROM vehicles WHERE upper(registration_number)=upper(?) AND status_id != 4 LIMIT 1", (data["registration_number"],))
             vehicle = cur.fetchone()
             if vehicle is None:
                 cur.execute("INSERT INTO vehicles (registration_number, public_ref) VALUES (?, NULL)", (data["registration_number"],))
                 vehicle_id = cur.lastrowid
-                cur.execute("UPDATE vehicles SET public_ref=? WHERE id=?", (f"9003-{vehicle_id}", vehicle_id))
+                cur.execute("UPDATE vehicles SET public_ref=? WHERE id=?", (f"{PrefixRepository().entity_prefix('vehicle')}-{vehicle_id}", vehicle_id))
             else:
                 vehicle_id = vehicle["id"]
-            cur.execute("""SELECT vd.energy_source_id, vd.fuel_type FROM vehicles v
+            cur.execute("""SELECT vd.energy_source_id, vd.fuel_type, COALESCE(vd.odometer_unit, 'km') AS odometer_unit FROM vehicles v
                            LEFT JOIN vin_data vd ON vd.id=v.vin_data_id WHERE v.id=?""", (vehicle_id,))
             defaults = cur.fetchone()
             source = self._energy_source(cur, data) or self._energy_source(cur, defaults)
             source_id = source["id"] if source else None
             unit = source["unit"] if source else data.get("unit") or "l"
-            trip_distance_km = None
-            consumption = None
-            if unit == "l" and data.get("full_tank") and data.get("odometer_value") is not None:
-                cur.execute(
-                    """SELECT o.odometer_value FROM fuel_log f
-                       JOIN odometer_log o ON o.id=f.odometer_log_id
-                       WHERE f.vehicle_id=? AND f.fueled_at < ? AND f.full_tank=1 AND (f.energy_source_id=? OR (f.energy_source_id IS NULL AND ? IS NULL))
-                       ORDER BY f.fueled_at DESC, f.id DESC LIMIT 1""",
-                    (vehicle_id, fueled_at, source_id, source_id),
-                )
-                previous_full_tank = cur.fetchone()
-                if previous_full_tank is not None:
-                    trip_distance_km = data["odometer_value"] - previous_full_tank["odometer_value"]
-                    if trip_distance_km <= 0:
-                        raise ValueError("Odometer value must be above the previous full-tank reading.")
-                    if data.get("quantity"):
-                        consumption = round(data["quantity"] / trip_distance_km * 100, 3)
             odo_log_id = None
             if data.get("odometer_value") is not None:
-                # Older clients submit wall time in the server's local timezone.
-                reading_time = fueled_at if is_utc else _utc_timestamp(datetime.fromisoformat(legacy_time))
-                odo_log_id = self._save_reading(cur, vehicle_id, data["odometer_value"], reading_time,
+                odo_log_id = self._save_reading(cur, vehicle_id, data["odometer_value"], fueled_at,
                                                 "refueling", "Fuel record")
-            cost = data.get("cost_per_km_eur")
-            if cost is not None:
-                cur.execute(
-                    "UPDATE vehicles SET cost_per_km_eur = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                    (str(cost), vehicle_id),
-                )
             cur.execute(
-                """INSERT INTO fuel_log (
-                    vehicle_id, odometer_log_id, fueled_at, fueled_at_is_utc, quantity, unit, fuel_type, energy_source_id, total_price,
-                    currency, location_ref, note, full_tank, trip_distance_km, consumption_l_per_100km, cost_per_km_eur
-                ) SELECT id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, cost_per_km_eur
-                  FROM vehicles WHERE id = ?""",
-                (odo_log_id, fueled_at, is_utc, data.get("quantity"), unit,
-                 None, source_id, data.get("total_price"), data.get("currency") or "EUR", data.get("location_ref"),
-                 data.get("note"), bool(data.get("full_tank")), trip_distance_km, consumption, vehicle_id),
+                """INSERT INTO fuel_log (vehicle_id, odometer_log_id, fueled_at_utc, quantity, unit,
+                       energy_source_id, total_price, currency, location_ref, note, full_tank,
+                       trip_meter_value, trip_meter_unit, reported_consumption_l_per_100km, reported_cost_per_km_eur)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (vehicle_id, odo_log_id, fueled_at, data.get("quantity"), unit, source_id,
+                 data.get("total_price"), data.get("currency") or "EUR", data.get("location_ref"),
+                 data.get("note"), data["full_tank"], data.get("trip_meter_value"),
+                 defaults["odometer_unit"] if data.get("trip_meter_value") is not None else None,
+                 data.get("reported_consumption_l_per_100km"), data.get("reported_cost_per_km_eur")),
             )
-            fuel_id = cur.lastrowid
-            cur.execute("SELECT cost_per_km_eur FROM fuel_log WHERE id = ?", (fuel_id,))
-            return {"id": fuel_id, "vehicle_id": vehicle_id, "registration_number": data["registration_number"],
-                    "fueled_at": _timestamp_with_zone(fueled_at) if is_utc else fueled_at,
-                    "trip_distance_km": trip_distance_km, "consumption_l_per_100km": consumption, **cur.fetchone()}
+            return {"id": cur.lastrowid}
 
     def list_vin_data(self) -> list[dict]:
         settings = get_settings()
-        query = """SELECT vd.id, vd.vin, vd.model_year, vd.registered_person_count, COALESCE(es.name, vd.fuel_type) AS fuel_type, vd.energy_source_id, vd.engine_type,
+        query = """SELECT vd.id, vd.vin, vd.odometer_unit, vd.model_year, vd.model_variant, vd.registered_person_count, COALESCE(es.name, vd.fuel_type) AS fuel_type, vd.energy_source_id, vd.engine_type,
                    vd.engine_kw, vd.engine_hp, vd.data_source, vb.name AS brand, vm.name AS model,
                    vbt.name AS body_type
                    FROM vin_data vd LEFT JOIN energy_sources es ON es.id=vd.energy_source_id LEFT JOIN vehicle_brands vb ON vb.id = vd.brand_id
@@ -251,7 +269,9 @@ class FleetRepository:
         try:
             with db_cursor(settings.db_fleet) as cur:
                 cur.execute(query)
-                return [dict(row, vin_ref=f"9840-{row['id']}") for row in cur.fetchall()]
+                rows = cur.fetchall()
+                prefix = PrefixRepository().vin_prefix() if rows else None
+                return [dict(row, vin_ref=f"{prefix}-{row['id']}") for row in rows]
         except DatabaseUnavailable:
             return []
 
@@ -266,9 +286,13 @@ class FleetRepository:
                 v.owner_name,
                 v.owner_ref,
                 v.vin_ref, v.vin_data_id,
-                v.current_odometer_value,
-                v.current_odometer_unit,
-                v.cost_per_km_eur,
+                CASE WHEN v.current_odometer_unit='mi' AND COALESCE(vd.odometer_unit,'km')='km' THEN ROUND(v.current_odometer_value * 1.609344)
+                     WHEN COALESCE(v.current_odometer_unit,'km')='km' AND vd.odometer_unit='mi' THEN ROUND(v.current_odometer_value / 1.609344)
+                     ELSE v.current_odometer_value END AS current_odometer_value,
+                COALESCE(vd.odometer_unit,'km') AS current_odometer_unit,
+                CASE WHEN v.starting_odometer_unit='mi' AND COALESCE(vd.odometer_unit,'km')='km' THEN ROUND(v.starting_odometer_value * 1.609344)
+                     WHEN COALESCE(v.starting_odometer_unit,'km')='km' AND vd.odometer_unit='mi' THEN ROUND(v.starting_odometer_value / 1.609344)
+                     ELSE v.starting_odometer_value END AS starting_odometer_value, COALESCE(vd.odometer_unit,'km') AS starting_odometer_unit,
                 v.status_id,
                 v.note,
                 v.extra_data,
@@ -305,9 +329,13 @@ class FleetRepository:
                 v.owner_name,
                 v.owner_ref,
                 v.vin_ref, v.vin_data_id,
-                v.current_odometer_value,
-                v.current_odometer_unit,
-                v.cost_per_km_eur,
+                CASE WHEN v.current_odometer_unit='mi' AND COALESCE(vd.odometer_unit,'km')='km' THEN ROUND(v.current_odometer_value * 1.609344)
+                     WHEN COALESCE(v.current_odometer_unit,'km')='km' AND vd.odometer_unit='mi' THEN ROUND(v.current_odometer_value / 1.609344)
+                     ELSE v.current_odometer_value END AS current_odometer_value,
+                COALESCE(vd.odometer_unit,'km') AS current_odometer_unit,
+                CASE WHEN v.starting_odometer_unit='mi' AND COALESCE(vd.odometer_unit,'km')='km' THEN ROUND(v.starting_odometer_value * 1.609344)
+                     WHEN COALESCE(v.starting_odometer_unit,'km')='km' AND vd.odometer_unit='mi' THEN ROUND(v.starting_odometer_value / 1.609344)
+                     ELSE v.starting_odometer_value END AS starting_odometer_value, COALESCE(vd.odometer_unit,'km') AS starting_odometer_unit,
                 v.status_id,
                 v.note,
                 v.extra_data,
@@ -359,11 +387,12 @@ class FleetRepository:
                 if row and row["energy_source_id"]:
                     cur.execute("SELECT name FROM energy_sources WHERE id=?", (row["energy_source_id"],))
                     row["fuel_type"] = cur.fetchone()["name"]
-                return dict(row, vin_ref=f"9840-{row['id']}") if row else None
+                return dict(row, vin_ref=f"{PrefixRepository().vin_prefix()}-{row['id']}") if row else None
         except DatabaseUnavailable:
             return None
 
     def save_vin_data(self, data: dict, identifier: str | None = None) -> dict:
+        vin_prefix = PrefixRepository().vin_prefix()
         settings = get_settings()
         vin = (data.get("vin") or "").strip().upper() or None
         if not vin or _vin_key(vin)[0] == "id":
@@ -447,26 +476,31 @@ class FleetRepository:
             record_id = existing["id"] if existing else cur.lastrowid
             source = self._energy_source(cur, data)
             source_id = source["id"] if source else None
+            if "odometer_unit" in data:
+                cur.execute("UPDATE vin_data SET odometer_unit=? WHERE id=?", (data["odometer_unit"], record_id))
+            if "model_variant" in data:
+                cur.execute("UPDATE vin_data SET model_variant=? WHERE id=?", (data["model_variant"], record_id))
             if "registered_person_count" in data:
                 cur.execute("UPDATE vin_data SET energy_source_id=?, registered_person_count=? WHERE id=?",
                             (source_id, data["registered_person_count"], record_id))
             else:
                 cur.execute("UPDATE vin_data SET energy_source_id=? WHERE id=?", (source_id, record_id))
-        return self.get_vin(f"9840-{record_id}")
+        return self.get_vin(f"{vin_prefix}-{record_id}")
 
     def create_vehicle(self, data: dict) -> dict:
         settings = get_settings()
-        cost = data.get("cost_per_km_eur")
         with db_cursor(settings.db_fleet) as cur:
             vin_data_id = self._vehicle_vin_link(cur, data)
+            cur.execute("SELECT odometer_unit FROM vin_data WHERE id=?", (vin_data_id,))
+            meter_unit = cur.fetchone()["odometer_unit"]
             cur.execute(
                 """
                 INSERT INTO vehicles (
                     vehicle_type_id, public_ref, registration_number, owner_name, owner_ref, vin_data_id,
-                    vin_ref, current_odometer_value, current_odometer_unit,
-                    cost_per_km_eur, note, extra_data
+                    vin_ref, current_odometer_value, current_odometer_unit, starting_odometer_value, starting_odometer_unit,
+                    note, extra_data
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     data.get("vehicle_type_id"),
@@ -475,10 +509,11 @@ class FleetRepository:
                     data.get("owner_name"),
                     data.get("owner_ref"),
                     vin_data_id,
-                    f"9840-{vin_data_id}",
+                    f"{PrefixRepository().vin_prefix()}-{vin_data_id}",
                     data.get("current_odometer_value"),
-                    data.get("current_odometer_unit") or "km",
-                    str(cost) if cost is not None else None,
+                    meter_unit,
+                    data.get("starting_odometer_value"),
+                    meter_unit,
                     data.get("note"),
                     _encode_extra_data(data.get("extra_data")),
                 ),
@@ -487,32 +522,34 @@ class FleetRepository:
             if not data.get("public_ref"):
                 cur.execute(
                     "UPDATE vehicles SET public_ref = ? WHERE id = ?",
-                    (f"9003-{vehicle_id}", vehicle_id),
+                    (f"{PrefixRepository().entity_prefix('vehicle')}-{vehicle_id}", vehicle_id),
                 )
         return self.get_vehicle(vehicle_id)
 
     def update_vehicle(self, vehicle_id: int, data: dict) -> dict | None:
         settings = get_settings()
-        cost = data.get("cost_per_km_eur")
         with db_cursor(settings.db_fleet) as cur:
-            cur.execute("SELECT vin_data_id FROM vehicles WHERE id=? AND status_id != 4", (vehicle_id,))
+            cur.execute("SELECT vin_data_id, current_odometer_unit FROM vehicles WHERE id=? AND status_id != 4", (vehicle_id,))
             current = cur.fetchone()
             if not current:
                 return None
             vin_data_id = self._vehicle_vin_link(cur, data, current["vin_data_id"])
+            cur.execute("SELECT odometer_unit FROM vin_data WHERE id=?", (vin_data_id,))
+            meter_unit = cur.fetchone()["odometer_unit"]
             cur.execute(
                 """
                 UPDATE vehicles
                 SET vehicle_type_id = CASE WHEN ? THEN ? ELSE vehicle_type_id END,
-                    public_ref = ?,
+                    public_ref = COALESCE(?, public_ref),
                     registration_number = ?,
                     owner_name = ?,
                     owner_ref = CASE WHEN ? THEN ? ELSE owner_ref END,
                     vin_data_id = ?,
                     vin_ref = ?,
-                    current_odometer_value = ?,
-                    current_odometer_unit = ?,
-                    cost_per_km_eur = CASE WHEN ? THEN ? ELSE cost_per_km_eur END,
+                    current_odometer_value = CASE WHEN ? THEN ? ELSE current_odometer_value END,
+                    current_odometer_unit = CASE WHEN ? THEN ? ELSE current_odometer_unit END,
+                    starting_odometer_unit = CASE WHEN ? THEN ? ELSE starting_odometer_unit END,
+                    starting_odometer_value = CASE WHEN ? THEN ? ELSE starting_odometer_value END,
                     note = ?,
                     extra_data = ?,
                     updated_at = CURRENT_TIMESTAMP
@@ -521,17 +558,18 @@ class FleetRepository:
                 """,
                 (
                     "vehicle_type_id" in data, data.get("vehicle_type_id"),
-                    data.get("public_ref") or f"9003-{vehicle_id}",
+                    data.get("public_ref"),
                     data.get("registration_number"),
                     data.get("owner_name"),
                     "owner_ref" in data,
                     data.get("owner_ref"),
                     vin_data_id,
-                    f"9840-{vin_data_id}",
-                    data.get("current_odometer_value"),
-                    data.get("current_odometer_unit") or "km",
-                    "cost_per_km_eur" in data,
-                    str(cost) if cost is not None else None,
+                    f"{PrefixRepository().vin_prefix()}-{vin_data_id}",
+                    "current_odometer_value" in data, data.get("current_odometer_value"),
+                    "current_odometer_value" in data, meter_unit,
+                    "starting_odometer_value" in data, meter_unit,
+                    "starting_odometer_value" in data,
+                    data.get("starting_odometer_value"),
                     data.get("note"),
                     _encode_extra_data(data.get("extra_data")),
                     vehicle_id,

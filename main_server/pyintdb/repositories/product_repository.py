@@ -3,6 +3,10 @@ import json
 from pyintdb.core.system_names import compact_name_sql
 from pyintdb.core.barcodes import compact_barcode
 
+from pyintdb.repositories.category_library import category_aliases
+from pyintdb.repositories.product_details import load_details, save_details
+from pyintdb.repositories.settings_repository import SettingsRepository, set_category_system_name
+from pyintdb.repositories.prefix_repository import PrefixRepository
 from pyintapi.core.settings import get_settings
 from pyintdb.core.db import DatabaseUnavailable, db_cursor
 
@@ -24,11 +28,11 @@ def _encode_extra_data(value: dict | None) -> str | None:
 
 
 class ProductRepository:
-    def list_all(self) -> list[dict]:
+    def list_all(self, category_ids=None, deposit_cents=None) -> list[dict]:
         settings = get_settings()
         query = """
             SELECT
-                p.id,
+                p.id, p.issued_prefix,
                 p.name,
                 u.symbol AS unit_symbol,
                 (SELECT pi.identifier FROM product_identifiers pi
@@ -38,25 +42,46 @@ class ProductRepository:
                  WHERE pi.product_id = p.id AND pi.status_id != 4
                  ORDER BY pi.id LIMIT 1) AS identifier_type,
                 p.status_id,
-                p.qty_value,
+                p.default_shelf_life_days, p.qty_value,
                 p.default_budget_ref,
                 p.made_in,
                 p.info,
                 p.note,
-                b.name AS brand,
-                c.name AS category,
+                b.name AS brand, m.name AS default_manufacturer,
+                p.category_id, c.name AS category, c.parent_id,
+                COALESCE(c.public_prefix, parent.public_prefix) AS class_prefix,
                 p.extra_data
             FROM products p
             LEFT JOIN brands b ON b.id = p.brand_id
+            LEFT JOIN brands m ON m.id = p.default_manufacturer_brand_id
             LEFT JOIN categories c ON c.id = p.category_id
+            LEFT JOIN categories parent ON parent.id = c.parent_id
             LEFT JOIN units u ON u.id = p.unit_id
             WHERE p.status_id != 4
-            ORDER BY p.name, p.id
         """
+        params = []
+        if category_ids:
+            marks = ",".join("?" for _ in category_ids)
+            query += f""" AND (p.category_id IN ({marks}) OR EXISTS (
+                SELECT 1 FROM product_category_links l
+                JOIN categories lc ON lc.id = l.category_id
+                WHERE l.product_id = p.id AND l.category_id IN ({marks}) AND lc.status_id <> 4
+                AND l.status_id <> 4 AND l.relation_type = 'category'))"""
+            params.extend([*category_ids, *category_ids])
+        if deposit_cents is not None:
+            query += """ AND EXISTS (SELECT 1 FROM product_deposits d
+                        JOIN deposit_types t ON t.system_name = d.deposit_type
+                        WHERE d.status_id <> 4 AND d.product_id = p.id AND t.amount_cents = ?)"""
+            params.append(deposit_cents)
+        query += " ORDER BY p.name, p.id"
         try:
             with db_cursor(settings.db_products) as cur:
-                cur.execute(query)
+                if params:
+                    cur.execute(query, tuple(params))
+                else:
+                    cur.execute(query)
                 rows = cur.fetchall()
+                load_details(cur, rows)
                 for row in rows:
                     row["extra_data"] = _decode_extra_data(row.get("extra_data"))
                 return rows
@@ -67,24 +92,27 @@ class ProductRepository:
         settings = get_settings()
         query = """
             SELECT
-                p.id,
+                p.id, p.issued_prefix,
                 p.name,
                 u.symbol AS unit_symbol,
                 pi.identifier,
                 p.status_id,
-                p.qty_value,
+                p.default_shelf_life_days, p.qty_value,
                 p.default_budget_ref,
                 p.made_in,
                 p.info,
                 p.note,
-                b.name AS brand,
-                c.name AS category,
+                b.name AS brand, m.name AS default_manufacturer,
+                p.category_id, c.name AS category, c.parent_id,
+                COALESCE(c.public_prefix, parent.public_prefix) AS class_prefix,
                 pi.type AS identifier_type,
                 p.extra_data
             FROM product_identifiers pi
             JOIN products p ON p.id = pi.product_id
             LEFT JOIN brands b ON b.id = p.brand_id
+            LEFT JOIN brands m ON m.id = p.default_manufacturer_brand_id
             LEFT JOIN categories c ON c.id = p.category_id
+            LEFT JOIN categories parent ON parent.id = c.parent_id
             LEFT JOIN units u ON u.id = p.unit_id
             WHERE (pi.identifier = ? OR REPLACE(pi.identifier, ' ', '') = ?)
               AND pi.status_id != 4
@@ -98,6 +126,7 @@ class ProductRepository:
                 cur.execute(query, (canonical, legacy))
                 row = cur.fetchone()
                 if row is not None:
+                    load_details(cur, [row])
                     row["extra_data"] = _decode_extra_data(row.get("extra_data"))
                 return row
         except DatabaseUnavailable:
@@ -107,7 +136,7 @@ class ProductRepository:
         settings = get_settings()
         query = """
             SELECT
-                p.id,
+                p.id, p.issued_prefix,
                 p.name,
                 u.symbol AS unit_symbol,
                 (SELECT pi.identifier FROM product_identifiers pi
@@ -117,17 +146,20 @@ class ProductRepository:
                  WHERE pi.product_id = p.id AND pi.status_id != 4
                  ORDER BY pi.id LIMIT 1) AS identifier_type,
                 p.status_id,
-                p.qty_value,
+                p.default_shelf_life_days, p.qty_value,
                 p.default_budget_ref,
                 p.made_in,
                 p.info,
                 p.note,
-                b.name AS brand,
-                c.name AS category,
+                b.name AS brand, m.name AS default_manufacturer,
+                p.category_id, c.name AS category, c.parent_id,
+                COALESCE(c.public_prefix, parent.public_prefix) AS class_prefix,
                 p.extra_data
             FROM products p
             LEFT JOIN brands b ON b.id = p.brand_id
+            LEFT JOIN brands m ON m.id = p.default_manufacturer_brand_id
             LEFT JOIN categories c ON c.id = p.category_id
+            LEFT JOIN categories parent ON parent.id = c.parent_id
             LEFT JOIN units u ON u.id = p.unit_id
             WHERE p.id = ?
               AND p.status_id != 4
@@ -137,27 +169,33 @@ class ProductRepository:
             cur.execute(query, (product_id,))
             row = cur.fetchone()
             if row is not None:
+                load_details(cur, [row])
                 row["extra_data"] = _decode_extra_data(row.get("extra_data"))
             return row
 
     def create(self, data: dict) -> dict:
         settings = get_settings()
         with db_cursor(settings.db_products) as cur:
+            if data.get("class_prefix"):
+                category_id = self.classification(cur, data["class_prefix"], data.get("subcategory"),
+                                                  data.get("subcategory_ids"), data.get("new_subcategories"))
+            else:
+                category_id = self._get_or_create_category(cur, data.get("category"))
             brand_id = self._get_or_create_brand(cur, data.get("brand"))
-            category_id = self._get_or_create_category(cur, data.get("category"))
             unit_id = self._get_unit_id(cur, data.get("unit_symbol"))
             cur.execute(
                 """
                 INSERT INTO products (
-                    name, brand_id, category_id, qty_value, unit_id,
-                    default_budget_ref, made_in, info, note, extra_data
+                    name, brand_id, category_id, default_shelf_life_days, qty_value, unit_id,
+                    default_budget_ref, made_in, info, note, extra_data, default_manufacturer_brand_id
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     data["name"],
                     brand_id,
                     category_id,
+                    data.get("default_shelf_life_days"),
                     data.get("qty_value"),
                     unit_id,
                     data.get("default_budget_ref"),
@@ -165,32 +203,50 @@ class ProductRepository:
                     data.get("info"),
                     data.get("note"),
                     _encode_extra_data(data.get("extra_data")),
+                    self._get_or_create_brand(cur, data.get("default_manufacturer")),
                 ),
             )
             product_id = cur.lastrowid
+            save_details(cur, product_id, data, category_id)
+            ancestor_id = category_id
+            issued_prefix = None
+            visited = set()
+            while ancestor_id is not None and ancestor_id not in visited:
+                visited.add(ancestor_id)
+                cur.execute("SELECT parent_id, public_prefix FROM categories WHERE id = ?", (ancestor_id,))
+                ancestor = cur.fetchone()
+                if ancestor is None:
+                    break
+                ancestor_id = ancestor["parent_id"]
+                if ancestor_id is None and ancestor["public_prefix"]:
+                    issued_prefix = ancestor["public_prefix"]
+            cur.execute("UPDATE products SET issued_prefix = ? WHERE id = ?",
+                        (data.get("class_prefix") or issued_prefix or PrefixRepository().product_prefix(), product_id))
+
             if data.get("identifier"):
-                cur.execute(
-                    """
-                    REPLACE INTO product_identifiers
-                        (product_id, identifier, type)
-                    VALUES (?, ?, ?)
-                    """,
-                    (product_id, compact_barcode(data["identifier"]), data.get("identifier_type")),
-                )
+                self._save_identifier(cur, product_id, data)
         return self.get_by_id(product_id)
 
     def update(self, product_id: int, data: dict) -> dict | None:
         settings = get_settings()
         with db_cursor(settings.db_products) as cur:
+            cur.execute("SELECT id FROM products WHERE id = ? AND status_id <> 4", (product_id,))
+            if not cur.fetchone():
+                return None
+            if data.get("class_prefix"):
+                category_id = self.classification(cur, data["class_prefix"], data.get("subcategory"),
+                                                  data.get("subcategory_ids"), data.get("new_subcategories"))
+            else:
+                category_id = self._get_or_create_category(cur, data.get("category"))
             brand_id = self._get_or_create_brand(cur, data.get("brand"))
-            category_id = self._get_or_create_category(cur, data.get("category"))
             unit_id = self._get_unit_id(cur, data.get("unit_symbol"))
             cur.execute(
                 """
                 UPDATE products
                 SET name = ?,
                     brand_id = ?,
-                    category_id = ?,
+                    category_id = CASE WHEN ? THEN ? ELSE category_id END,
+                    default_shelf_life_days = CASE WHEN ? THEN ? ELSE default_shelf_life_days END,
                     qty_value = ?,
                     unit_id = ?,
                     default_budget_ref = ?,
@@ -198,6 +254,7 @@ class ProductRepository:
                     info = ?,
                     note = ?,
                     extra_data = ?,
+                    default_manufacturer_brand_id = CASE WHEN ? THEN ? ELSE default_manufacturer_brand_id END,
                     updated_at = CURRENT_TIMESTAMP
                 WHERE id = ?
                   AND status_id != 4
@@ -205,7 +262,9 @@ class ProductRepository:
                 (
                     data["name"],
                     brand_id,
-                    category_id,
+                    "category" in data or bool(data.get("class_prefix")), category_id,
+                    "default_shelf_life_days" in data,
+                    data.get("default_shelf_life_days"),
                     data.get("qty_value"),
                     unit_id,
                     data.get("default_budget_ref"),
@@ -213,19 +272,29 @@ class ProductRepository:
                     data.get("info"),
                     data.get("note"),
                     _encode_extra_data(data.get("extra_data")),
+                    "default_manufacturer" in data, self._get_or_create_brand(cur, data.get("default_manufacturer")),
                     product_id,
                 ),
             )
+            save_details(cur, product_id, data, category_id)
             if data.get("identifier"):
-                cur.execute(
-                    """
-                    REPLACE INTO product_identifiers
-                        (product_id, identifier, type)
-                    VALUES (?, ?, ?)
-                    """,
-                    (product_id, compact_barcode(data["identifier"]), data.get("identifier_type")),
-                )
+                self._save_identifier(cur, product_id, data)
         return self.get_by_id(product_id)
+
+    @staticmethod
+    def _save_identifier(cur, product_id, data):
+        values = (product_id, compact_barcode(data["identifier"]), data.get("identifier_type"))
+        sql = "INSERT INTO product_identifiers (product_id, identifier, type) VALUES (?, ?, ?)"
+        # Saving a catalog form must not move another product's barcode.
+        if get_settings().db_backend.lower() == "sqlite":
+            sql += " ON CONFLICT(identifier, type) DO UPDATE SET status_id = 1"
+        else:
+            sql += " ON DUPLICATE KEY UPDATE status_id = 1"
+        cur.execute(sql, values)
+        if values[2] is not None:
+            cur.execute("SELECT product_id FROM product_identifiers WHERE identifier = ? AND type = ?", values[1:])
+            if cur.fetchone()["product_id"] != product_id:
+                raise ValueError("This identifier already belongs to another product.")
 
     def delete(self, product_id: int) -> bool:
         settings = get_settings()
@@ -248,6 +317,49 @@ class ProductRepository:
         cur.execute(f"SELECT id FROM brands WHERE system_name = {compact_name_sql(backend)}", (name,))
         return cur.fetchone()["id"]
 
+    @staticmethod
+    def classification(cur, prefix, subcategory, subcategory_ids=None, new_subcategories=None):
+        rows = SettingsRepository._lock_product_categories(cur, get_settings().db_backend.lower() == "sqlite")
+        root = next((r for r in rows if r["public_prefix"] == prefix and r["status_id"] != 4), None)
+        if root is None:
+            entry = next((r for r in PrefixRepository().list_system() if r["prefix"] == prefix
+                          and r["database_name"] == "products" and r["table_name"] == "products"
+                          and r["status_id"] == 1), None)
+            if not entry or any(r["public_prefix"] == prefix for r in rows):
+                raise ValueError("Choose an active product class.")
+            name = entry["info"] or entry["entity_name"]
+            cur.execute("INSERT INTO categories (name, public_prefix) VALUES (?, ?)", (name, prefix))
+            root = {"id": cur.lastrowid}
+            set_category_system_name(cur, root["id"], name)
+        # The first local child is the inventory default. Cross-class selections
+        # stay additional links and never determine the issued product prefix.
+        children = {row["id"]: row["parent_id"] for row in rows
+                    if row["parent_id"] and row["status_id"] != 4}
+        selected = subcategory_ids if subcategory_ids is not None else []
+        if any(key not in children for key in selected):
+            raise ValueError("Choose existing subcategories.")
+        names = new_subcategories or []
+        if subcategory and subcategory.strip():
+            names = [subcategory.strip()]
+        if names:
+            aliases = category_aliases(cur)
+            local = {}
+            for row in rows:
+                if children.get(row["id"]) == root["id"]:
+                    for label in aliases.get(row["id"], set()) | {(row["name"] or "").casefold()}:
+                        local.setdefault(label, row["id"])
+            for name in names:
+                key = name.casefold()
+                if key not in local:
+                    cur.execute("INSERT INTO categories (name, parent_id) VALUES (?, ?)", (name, root["id"]))
+                    child_id = cur.lastrowid
+                    set_category_system_name(cur, child_id, name)
+                    children[child_id] = root["id"]
+                    local[key] = child_id
+                if local[key] not in selected:
+                    selected.append(local[key])
+        return next((key for key in selected if children[key] == root["id"]), root["id"])
+
     def _get_or_create_category(self, cur, name: str | None) -> int | None:
         if not name:
             return None
@@ -257,7 +369,9 @@ class ProductRepository:
         if row:
             return row["id"]
         cur.execute("INSERT INTO categories (name) VALUES (?)", (name,))
-        return cur.lastrowid
+        category_id = cur.lastrowid
+        set_category_system_name(cur, category_id, name)
+        return category_id
 
     def _get_unit_id(self, cur, symbol: str | None) -> int | None:
         if not symbol:

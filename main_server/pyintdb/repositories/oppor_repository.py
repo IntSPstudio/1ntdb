@@ -1,3 +1,4 @@
+from pyintdb.repositories.prefix_repository import PrefixRepository
 from pyintapi.core.settings import get_settings
 from pyintdb.core.db import DatabaseUnavailable, db_cursor
 
@@ -9,6 +10,7 @@ class OpporRepository:
         price: float,
         barcode: str | None = None,
     ) -> dict:
+        prefix = PrefixRepository().entity_prefix("oppor_draw_ticket")
         settings = get_settings()
         try:
             with db_cursor(settings.db_observations) as cur:
@@ -41,7 +43,7 @@ class OpporRepository:
         return {
             "created": True,
             "id": ticket_id,
-            "ref": f"8002-{ticket_id}" if ticket_id is not None else None,
+            "ref": f"{prefix}-{ticket_id}" if ticket_id is not None else None,
             "game": game_code,
             "price": price,
             "barcode": barcode,

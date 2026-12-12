@@ -1,5 +1,8 @@
 import argparse
 import getpass
+import re
+import secrets
+from tempfile import NamedTemporaryFile
 from pathlib import Path
 
 DEFAULT_DATABASES = {
@@ -18,142 +21,153 @@ DEFAULT_DATABASES = {
 BACKEND_CHOICES = {"mariadb", "sqlite"}
 
 
-def ask_text(label: str, default: str | None = None) -> str:
-    suffix = f" [{default}]" if default else ""
-    value = input(f"{label}{suffix}: ").strip()
-    if value:
-        return value
-    if default is not None:
-        return default
-    return ""
+def ask_text(label: str, default: str) -> str:
+    while True:
+        value = input(f"{label} [{default}]: ").strip() or default
+        if safe_value(value):
+            return value
 
 
-def ask_secret(label: str, default: str | None = None) -> str:
-    suffix = " [keep default]" if default else ""
-    value = getpass.getpass(f"{label}{suffix}: ").strip()
-    if value:
-        return value
-    if default is not None:
-        return default
-    return ""
+def safe_value(value: str) -> bool:
+    if any(token in value for token in ("\r", "\n", "\x00", "${")):
+        print("Use a single line without environment variable expansions.")
+        return False
+    return True
+
+
+def ask_choice(label: str, options: tuple[str, ...]) -> str:
+    while True:
+        choice = input(f"{label} [{' / '.join(options)}] ({options[0]}): ").strip().lower() or options[0]
+        if choice in options:
+            return choice
+        print("Choose one of the listed options.")
 
 
 def ask_yes_no(label: str, default: bool = False) -> bool:
-    default_text = "Y/n" if default else "y/N"
-    value = input(f"{label} [{default_text}]: ").strip().lower()
-    if not value:
-        return default
-    return value in {"y", "yes"}
+    while True:
+        answer = input(f"{label} [{'Y/n' if default else 'y/N'}]: ").strip().lower()
+        if not answer:
+            return default
+        if answer in {"yes", "y", "no", "n"}:
+            return answer in {"yes", "y"}
+        print("Enter yes or no.")
+
+
+def ask_password() -> str:
+    while True:
+        password = getpass.getpass("Choose an initial password (at least 14 characters): ")
+        if len(password.strip()) < 14 or len(password.encode("utf-8")) > 72:
+            print("Use at least 14 characters and at most 72 UTF-8 bytes.")
+        elif safe_value(password):
+            if password == getpass.getpass("Enter the password again: "):
+                return password
+            print("The passwords did not match.")
+
+
+def ask_mariadb_settings() -> dict[str, str]:
+    host = ask_text("MariaDB host", "localhost")
+    while True:
+        port = ask_text("MariaDB port", "3306")
+        if re.fullmatch(r"[0-9]{1,5}", port) and 1 <= int(port) <= 65535:
+            break
+        print("Enter a port between 1 and 65535.")
+    user = ask_text("MariaDB application user", "1ntdb_app")
+    while True:
+        password = getpass.getpass("MariaDB application password: ")
+        if password.strip() and password != "change-me" and safe_value(password):
+            break
+        print("Enter the password for your provisioned application account.")
+    return {"DB_HOST": host, "DB_PORT": port, "DB_USER": user, "DB_PASSWORD": password}
+
+
+def env_value(value: str) -> str:
+    if not value or re.fullmatch(r"[\w./:@-]+", value):
+        return value
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
 
 
 def build_env_content(values: dict[str, str]) -> str:
-    database_lines = "\n".join(
-        f"{key}={values[key]}" for key in DEFAULT_DATABASES
-    )
-    return f"""# MariaDB
-DB_HOST={values["DB_HOST"]}
-DB_PORT={values["DB_PORT"]}
-DB_USER={values["DB_USER"]}
-DB_PASSWORD={values["DB_PASSWORD"]}
-DB_BACKEND={values["DB_BACKEND"]}
-SQLITE_DATA_DIR={values["SQLITE_DATA_DIR"]}
-
-# Database names
-{database_lines}
-
-# Python app
-APP_NAME={values["APP_NAME"]}
-APP_ENV={values["APP_ENV"]}
-APP_SECRET_KEY={values["APP_SECRET_KEY"]}
-ACCESS_TOKEN_MINUTES={values["ACCESS_TOKEN_MINUTES"]}
-
-# API
-API_PREFIX={values["API_PREFIX"]}
-"""
+    return "".join(f"{key}={env_value(value)}\n" for key, value in values.items())
 
 
-def collect_mariadb_settings() -> dict[str, str]:
-    values: dict[str, str] = {
-        "DB_HOST": ask_text("MariaDB server address", "localhost"),
-        "DB_PORT": ask_text("MariaDB port", "3306"),
-        "DB_USER": ask_text("Application database user", "1ntdb_app"),
-        "DB_PASSWORD": ask_secret("Application database password", "change-me"),
-        "DB_BACKEND": "mariadb",
-        "SQLITE_DATA_DIR": ask_text("SQLite data directory", "data"),
-    }
-
-    print("\nDatabase names")
-    for key, default in DEFAULT_DATABASES.items():
-        values[key] = ask_text(key, default)
-
-    print("\nApplication settings")
-    values["APP_NAME"] = ask_text("Application name", "1ntdb")
-    values["APP_ENV"] = ask_text("Application environment", "development")
-    values["APP_SECRET_KEY"] = ask_secret("Application secret key", "change-me")
-    values["ACCESS_TOKEN_MINUTES"] = ask_text("Access token lifetime in minutes", "120")
-    values["API_PREFIX"] = ask_text("API prefix", "/api")
-    return values
+def write_env_file(output_path: Path, content: str) -> None:
+    # Only replace the previous configuration after all prompts and writes succeed.
+    temporary = None
+    try:
+        with NamedTemporaryFile(
+            "w", prefix=".env.", dir=output_path.parent, encoding="utf-8", delete=False
+        ) as handle:
+            temporary = Path(handle.name)
+            handle.write(content)
+        temporary.replace(output_path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
-def collect_sqlite_settings() -> dict[str, str]:
-    values: dict[str, str] = {
-        "DB_HOST": "localhost",
-        "DB_PORT": "3306",
-        "DB_USER": "1ntdb_app",
-        "DB_PASSWORD": "change-me",
-        "DB_BACKEND": "sqlite",
-        "SQLITE_DATA_DIR": ask_text("SQLite data directory", "data"),
-    }
-
-    print("\nDatabase names")
-    for key, default in DEFAULT_DATABASES.items():
-        values[key] = ask_text(key, default)
-
-    print("\nApplication settings")
-    values["APP_NAME"] = ask_text("Application name", "1ntdb")
-    values["APP_ENV"] = ask_text("Application environment", "development")
-    values["APP_SECRET_KEY"] = ask_secret("Application secret key", "change-me")
-    values["ACCESS_TOKEN_MINUTES"] = ask_text("Access token lifetime in minutes", "120")
-    values["API_PREFIX"] = ask_text("API prefix", "/api")
-    return values
-
-
-def write_env_file(output_path: Path, content: str, force: bool = False) -> bool:
+def configure(output_path: Path, force: bool = False, *, backend: str | None = None) -> bool:
     if output_path.exists() and not force:
-        overwrite = ask_yes_no(f"{output_path} already exists. Overwrite it?", False)
-        if not overwrite:
+        if not ask_yes_no("Replace the existing settings, including the signing key and any LAN settings?"):
+            print("Kept the existing configuration.")
             return False
 
-    output_path.write_text(content, encoding="utf-8")
+    print("1ntdb first setup. This wizard does not erase or convert databases.")
+    advanced = backend is not None
+    backend = backend or ask_choice("Database backend", ("sqlite", "mariadb"))
+    if backend not in BACKEND_CHOICES:
+        raise ValueError("Unsupported database backend.")
+    values = {"DB_BACKEND": backend}
+    if backend == "mariadb":
+        values.update(ask_mariadb_settings())
+    else:
+        values["SQLITE_DATA_DIR"] = ask_text("SQLite data directory", "data")
+    values.update(DEFAULT_DATABASES)
+    if advanced:
+        for key, default in DEFAULT_DATABASES.items():
+            while True:
+                database = ask_text(key, default)
+                if re.fullmatch(r"[A-Za-z0-9_]{1,64}", database):
+                    values[key] = database
+                    break
+                print("Use letters, digits or underscores for the database name.")
+
+    print("Standard assigns the supplied four-digit prefixes. Empty leaves numbering to you.")
+    values["PREFIX_PRESET"] = ask_choice("New prefix registry", ("standard", "empty"))
+    library = ask_yes_no("Load the built-in product categories and subcategories?", default=True)
+    values["PRODUCT_CATEGORY_PRESET"] = "standard" if library else "empty"
+    if values["PREFIX_PRESET"] == "empty":
+        print("Register prefixes before creating records that need a 1NT-ID.")
+        if library:
+            print("Product groups will be available without assigned prefix numbers.")
+
+    while True:
+        username = ask_text("Initial username", "user")
+        if len(username) <= 100:
+            break
+        print("Use at most 100 characters.")
+    values.update({
+        "APP_NAME": "1ntdb", "APP_ENV": "local", "APP_SECRET_KEY": secrets.token_urlsafe(48),
+        "ACCESS_TOKEN_MINUTES": "120", "INITIAL_ADMIN_USERNAME": username,
+        "INITIAL_ADMIN_PASSWORD": ask_password(),
+        "WEB_HOST": "127.0.0.1", "WEB_PORT": "8000", "WEB_CERT_FILE": "", "WEB_KEY_FILE": "",
+    })
+    write_env_file(output_path, build_env_content(values))
+    print("Saved local settings. Keep the file private and out of version control.")
+    if backend == "mariadb":
+        print('Install with python -m pip install -e ".[mariadb]" and prepare the databases as described in sql/README.md.')
+    else:
+        print("Install with python -m pip install -e .")
+    print("Run python run_web.py to start the application. Clear INITIAL_ADMIN_PASSWORD after first sign-in.")
     return True
 
 
 def configure_mariadb(output_path: Path, force: bool = False) -> bool:
-    values = collect_mariadb_settings()
-    content = build_env_content(values)
-    written = write_env_file(output_path, content, force=force)
-
-    if written:
-        print(f"\nWrote local settings to {output_path}")
-        print("Password and secret values were written to the file but not printed here.")
-    else:
-        print("\nNo file was written.")
-
-    return written
+    return configure(output_path, force, backend="mariadb")
 
 
 def configure_sqlite(output_path: Path, force: bool = False) -> bool:
-    values = collect_sqlite_settings()
-    content = build_env_content(values)
-    written = write_env_file(output_path, content, force=force)
-
-    if written:
-        print(f"\nWrote local SQLite settings to {output_path}")
-        print("SQLite database files will be created under the configured data directory.")
-    else:
-        print("\nNo file was written.")
-
-    return written
+    return configure(output_path, force, backend="sqlite")
 
 
 def main() -> None:

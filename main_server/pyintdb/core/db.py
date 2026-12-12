@@ -10,6 +10,7 @@ except ImportError:  # pragma: no cover - only used when MariaDB driver is absen
     mariadb = None
 
 from pyintapi.core.settings import get_settings
+from pyintdb.core.prefix_presets import initialize_prefixes
 from pyintdb.core.sqlite_schema import initialize_sqlite_database
 
 
@@ -116,13 +117,22 @@ def connect(database: str):
         raise DatabaseUnavailable("MariaDB driver is not installed.")
 
     try:
-        return mariadb.connect(
+        conn = mariadb.connect(
             host=settings.db_host,
             port=settings.db_port,
             user=settings.db_user,
             password=settings.db_password,
             database=database,
         )
+        if database == settings.db_system:
+            try:
+                with conn.cursor() as cursor:
+                    initialize_prefixes(cursor, sqlite=False)
+                conn.commit()
+            except Exception:
+                conn.close()
+                raise
+        return conn
     except mariadb.Error as exc:
         raise DatabaseUnavailable(str(exc)) from exc
 

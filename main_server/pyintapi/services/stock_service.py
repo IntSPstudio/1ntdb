@@ -1,9 +1,17 @@
+from datetime import date
+
 from pyintdb.repositories.registry_repository import RegistryRepository
+from pyintdb.repositories.prefix_repository import PrefixRepository
 from pyintdb.repositories.stock_repository import StockRepository, stock_address_id
 
 
 def list_stock_items() -> list[dict]:
-    return StockRepository().list_items()
+    items = StockRepository().list_items()
+    if items:
+        prefix = PrefixRepository().entity_prefix("stock_item")
+        for item in items:
+            item["public_ref"] = f"{prefix}-{item['id']}"
+    return items
 
 
 def list_stock_locations() -> list[dict]:
@@ -11,7 +19,8 @@ def list_stock_locations() -> list[dict]:
     names = {row["id"]: row["name"] for row in RegistryRepository().list_addresses()} if any(
         stock_address_id(row["location_ref"]) for row in locations
     ) else {}
-    return [_location_with_address(row, names.get(stock_address_id(row["location_ref"]))) for row in locations]
+    prefix = _stock_location_prefix() if locations else None
+    return [_location_with_address(row, names.get(stock_address_id(row["location_ref"])), prefix) for row in locations]
 
 
 def save_stock_location(name: str, address_id: int | None, *, location_id: int | None = None,
@@ -29,13 +38,21 @@ def save_stock_location(name: str, address_id: int | None, *, location_id: int |
         return None
     linked_id = stock_address_id(location["location_ref"])
     address_name = registry.get_address_name(linked_id) if linked_id is not None else None
-    return _location_with_address(location, address_name)
+    return _location_with_address(location, address_name, _stock_location_prefix())
 
 
-def _location_with_address(location: dict, address_name: str | None) -> dict:
-    if not location["location_ref"]:
-        return {"id": location["id"], "name": location["name"]}
-    return {**location, "address_id": stock_address_id(location["location_ref"]), "address_name": address_name}
+def _stock_location_prefix() -> str | None:
+    return next((row["prefix"] for row in PrefixRepository().list_system()
+                 if row["entity_name"] == "stock_location" and row["status_id"] == 1), None)
+
+
+def _location_with_address(location: dict, address_name: str | None, prefix: str | None) -> dict:
+    result = {"id": location["id"], "name": location["name"],
+              "public_ref": f"{prefix}-{location['id']}" if prefix else None}
+    if location["location_ref"]:
+        result.update(location_ref=location["location_ref"], address_id=stock_address_id(location["location_ref"]),
+                      address_name=address_name)
+    return result
 
 
 def add_stock_item(
@@ -47,9 +64,18 @@ def add_stock_item(
     quantity: float | None = None,
     quantity_unit: str | None = None,
     condition_name: str | None = None,
+    class_prefix: str | None = None,
+    subcategory: str | None = None,
     note: str | None = None,
+    expiry_date: date | None = None,
+    tare_weight: float | None = None,
+    inherit_tare: bool = True,
+    metadata: dict | None = None,
+    batch_number=None, serial_number=None, manufactured_at=None, purchased_at=None,
 ) -> dict:
     return StockRepository().add_item(
+        batch_number=batch_number, serial_number=serial_number, manufactured_at=manufactured_at, purchased_at=purchased_at,
+        expiry_date=expiry_date, tare_weight=tare_weight, inherit_tare=inherit_tare, metadata=metadata,
         product_ref=product_ref,
         stock_location_id=stock_location_id,
         manufacturer_brand_id=manufacturer_brand_id,
@@ -58,6 +84,7 @@ def add_stock_item(
         quantity=quantity,
         quantity_unit=quantity_unit,
         condition_name=condition_name,
+        class_prefix=class_prefix, subcategory=subcategory,
         note=note,
     )
 

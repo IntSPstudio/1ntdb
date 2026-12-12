@@ -1,4 +1,5 @@
 from functools import lru_cache
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -14,6 +15,10 @@ class Settings(BaseSettings):
     web_port: int = 8000
     web_cert_file: str = ""
     web_key_file: str = ""
+
+    prefix_preset: Literal["empty", "standard"] = "standard"
+    # Existing .env files only installed categories for registered product classes.
+    product_category_preset: Literal["empty", "standard", "registered"] = "registered"
 
     db_host: str = "localhost"
     db_port: int = 3306

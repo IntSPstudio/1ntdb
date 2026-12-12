@@ -72,11 +72,14 @@ def update_current_user(data: ProfileInput, user: dict = Depends(require_current
 
 
 class PreferencesInput(BaseModel):
+    date_format: Literal["dmy_dot", "ymd_dash", "mdy_slash"] | None = None
+    time_format: Literal["24h", "24h_seconds", "12h"] | None = None
     theme: str | None = None
     timtra_logged_in: bool | None = None
     ui_scale: Literal[80, 90, 100, 110, 125, 150] | None = None
     time_zone: Annotated[str, StringConstraints(max_length=64, pattern=r"^(local|UTC|[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+)+)$")] | None = None
     fleet_consumption_unit: Literal["l_per_100km", "km_per_l"] | None = None
+    default_currency: Annotated[str, StringConstraints(pattern=r"^[A-Z]{3}$")] | None = None
     fleet_cost_unit: Literal["cent_per_km", "eur_per_km"] | None = None
 
 
