@@ -70,10 +70,13 @@ CREATE TABLE IF NOT EXISTS version_history (
     version VARCHAR(20),
     info TEXT,
     change_reason VARCHAR(255),
+    event_at DATETIME NULL,
     created TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     CONSTRAINT fk_product_version FOREIGN KEY (reference_id) REFERENCES products(id)
 );
+
+ALTER TABLE version_history ADD COLUMN IF NOT EXISTS event_at DATETIME NULL;
 
 CREATE INDEX IF NOT EXISTS idx_product_code ON products(code);
 CREATE INDEX IF NOT EXISTS idx_versionhistory_ref ON version_history(reference_id);

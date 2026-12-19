@@ -56,6 +56,26 @@ CREATE TABLE IF NOT EXISTS user_logins (
     FOREIGN KEY (status_id) REFERENCES statuses(id)
 );
 
+CREATE TABLE IF NOT EXISTS portal_map_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    geocoding_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    provider VARCHAR(16) NOT NULL DEFAULT 'off' CHECK (provider IN ('off', 'local', 'osm'))
+);
+
+ALTER TABLE portal_map_settings ADD COLUMN IF NOT EXISTS geocoding_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+
+CREATE TABLE IF NOT EXISTS saved_views (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    view_number INT NOT NULL,
+    name VARCHAR(80) NOT NULL,
+    filters TEXT NOT NULL,
+    sort_order INT NOT NULL DEFAULT 0,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_saved_views_owner ON saved_views(user_id, view_number, sort_order);
+
 CREATE TABLE IF NOT EXISTS user_preferences (
     user_id INT PRIMARY KEY,
     date_format VARCHAR(16) NOT NULL DEFAULT 'dmy_dot',
@@ -96,6 +116,15 @@ CREATE TABLE IF NOT EXISTS prefix_installation (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     preset VARCHAR(20),
     version INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS plugin_registry (
+    plugin_uuid CHAR(36) NOT NULL PRIMARY KEY,
+    namespace_key VARCHAR(31) NOT NULL UNIQUE,
+    active_version VARCHAR(40)
+);
+CREATE TABLE IF NOT EXISTS plugin_activations (
+    plugin_id VARCHAR(31) PRIMARY KEY,
+    active_version VARCHAR(40)
 );
 CREATE TABLE IF NOT EXISTS prefix_extensions (
     extension_key VARCHAR(64) PRIMARY KEY,

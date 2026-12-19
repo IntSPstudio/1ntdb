@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS products (
     name VARCHAR(255) NOT NULL,
     brand_id INT,
     category_id INT,
+    weight_tracking BOOLEAN DEFAULT NULL,
     default_shelf_life_days INTEGER CHECK (default_shelf_life_days >= 0),
     qty_value DECIMAL(10,3),
     unit_id INT,
@@ -122,13 +123,14 @@ CREATE TABLE IF NOT EXISTS product_identifiers (
     id INT AUTO_INCREMENT PRIMARY KEY,
     status_id INT DEFAULT 1,
     product_id INT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 999999,
     identifier VARCHAR(50) NOT NULL,
     type VARCHAR(20),
     info TEXT,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
-    UNIQUE (identifier, type)
+    UNIQUE (identifier)
 );
 
 CREATE INDEX IF NOT EXISTS idx_identifier_product ON product_identifiers(product_id);
@@ -304,7 +306,8 @@ INSERT INTO units (name, symbol) VALUES
 ('piece', 'pcs'),
 ('meter', 'm'),
 ('centimeter', 'cm'),
-('millimeter', 'mm'), ('milligram', 'mg'), ('pound', 'lb'), ('ounce', 'oz')
+('millimeter', 'mm'), ('milligram', 'mg'), ('pound', 'lb'), ('ounce', 'oz'),
+('bag', 'bag'), ('set', 'set')
 ON DUPLICATE KEY UPDATE
     symbol = VALUES(symbol);
 
@@ -317,6 +320,7 @@ ALTER TABLE categories ADD COLUMN IF NOT EXISTS public_prefix CHAR(4);
 
 ALTER TABLE products ADD COLUMN IF NOT EXISTS issued_prefix CHAR(4);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_categories_public_prefix ON categories(public_prefix);
+ALTER TABLE products ADD COLUMN IF NOT EXISTS weight_tracking BOOLEAN DEFAULT NULL;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS default_shelf_life_days INTEGER CHECK (default_shelf_life_days >= 0);
 ALTER TABLE stock_items ADD COLUMN IF NOT EXISTS expiry_date DATE;
 ALTER TABLE stock_items ADD COLUMN IF NOT EXISTS expiry_estimated BOOLEAN NOT NULL DEFAULT FALSE;

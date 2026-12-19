@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS note_books (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id INT NOT NULL,
     status_id INT NOT NULL DEFAULT 1,
+    show_in_search BOOLEAN NOT NULL DEFAULT TRUE,
     name VARCHAR(120) NOT NULL,
     description VARCHAR(255),
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -67,6 +68,7 @@ CREATE TABLE IF NOT EXISTS note_books (
     UNIQUE KEY uq_note_books_id_user (id, user_id),
     INDEX idx_note_books_user_status_name (user_id, status_id, name)
 );
+ALTER TABLE note_books ADD COLUMN IF NOT EXISTS show_in_search BOOLEAN NOT NULL DEFAULT TRUE;
 
 CREATE TABLE IF NOT EXISTS note_pages (
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -132,6 +134,8 @@ CREATE TABLE IF NOT EXISTS project_groups (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id INT NOT NULL,
     status_id INT NOT NULL DEFAULT 1,
+    description VARCHAR(500),
+    sort_order INT NOT NULL DEFAULT 0,
     name VARCHAR(150) NOT NULL,
     UNIQUE (user_id, name),
     UNIQUE (id, user_id)
@@ -142,6 +146,8 @@ CREATE TABLE IF NOT EXISTS project_classes (
     user_id INT NOT NULL,
     status_id INT NOT NULL DEFAULT 1,
     group_id INT NOT NULL,
+    description VARCHAR(500),
+    sort_order INT NOT NULL DEFAULT 0,
     name VARCHAR(150) NOT NULL,
     UNIQUE (group_id, name),
     UNIQUE (id, group_id, user_id),
@@ -177,6 +183,55 @@ CREATE TABLE IF NOT EXISTS projects (
     FOREIGN KEY (parent_project_id, user_id) REFERENCES projects (id, user_id)
 );
 
+-- Timtra stores UTC timestamps. The revision serializes commands across devices.
+CREATE TABLE IF NOT EXISTS timtra_revisions (
+    user_id INT PRIMARY KEY,
+    revision BIGINT NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS time_sessions (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    started_at DATETIME(6) NOT NULL,
+    ended_at DATETIME(6),
+    open_owner INT GENERATED ALWAYS AS (CASE WHEN ended_at IS NULL THEN user_id END) STORED,
+    UNIQUE (open_owner),
+    UNIQUE (id, user_id),
+    CHECK (ended_at IS NULL OR ended_at >= started_at)
+);
+
+CREATE TABLE IF NOT EXISTS time_entries (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    session_id INT NOT NULL,
+    project_id INT NOT NULL,
+    started_at DATETIME(6) NOT NULL,
+    ended_at DATETIME(6),
+    open_owner INT GENERATED ALWAYS AS (CASE WHEN ended_at IS NULL THEN user_id END) STORED,
+    UNIQUE (open_owner),
+    UNIQUE (id, user_id, session_id, project_id),
+    FOREIGN KEY (session_id, user_id) REFERENCES time_sessions (id, user_id),
+    FOREIGN KEY (project_id, user_id) REFERENCES projects (id, user_id),
+    CHECK (ended_at IS NULL OR ended_at >= started_at)
+);
+
+CREATE TABLE IF NOT EXISTS time_events (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    session_id INT NOT NULL,
+    time_entry_id INT NOT NULL,
+    project_id INT NOT NULL,
+    event_at DATETIME(6) NOT NULL,
+    info TEXT NOT NULL,
+    FOREIGN KEY (time_entry_id, user_id, session_id, project_id)
+        REFERENCES time_entries (id, user_id, session_id, project_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON time_sessions(user_id, id);
+CREATE INDEX IF NOT EXISTS idx_entries_user ON time_entries(user_id, id);
+CREATE INDEX IF NOT EXISTS idx_entries_project ON time_entries(user_id, project_id, id);
+CREATE INDEX IF NOT EXISTS idx_events_user ON time_events(user_id, id);
+
 ALTER TABLE projects
     ADD COLUMN IF NOT EXISTS start_time TIME,
     ADD COLUMN IF NOT EXISTS completed_time TIME,
@@ -185,3 +240,11 @@ ALTER TABLE projects
 
 ALTER TABLE project_groups ADD COLUMN IF NOT EXISTS status_id INT NOT NULL DEFAULT 1;
 ALTER TABLE project_classes ADD COLUMN IF NOT EXISTS status_id INT NOT NULL DEFAULT 1;
+
+ALTER TABLE project_groups
+    ADD COLUMN IF NOT EXISTS description VARCHAR(500),
+    ADD COLUMN IF NOT EXISTS sort_order INT NOT NULL DEFAULT 0;
+
+ALTER TABLE project_classes
+    ADD COLUMN IF NOT EXISTS description VARCHAR(500),
+    ADD COLUMN IF NOT EXISTS sort_order INT NOT NULL DEFAULT 0;

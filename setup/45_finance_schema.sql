@@ -21,6 +21,18 @@ CREATE TABLE IF NOT EXISTS accounts (
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS payment_cards (
+    id INTEGER PRIMARY KEY AUTO_INCREMENT,
+    user_id INTEGER NOT NULL,
+    status_id INTEGER NOT NULL DEFAULT 1,
+    name VARCHAR(160) NOT NULL,
+    card_type VARCHAR(16) NOT NULL CHECK (card_type IN ('debit','credit')),
+    last_four CHAR(4),
+    account_id INTEGER NOT NULL,
+    FOREIGN KEY (account_id) REFERENCES accounts(id)
+);
+CREATE INDEX IF NOT EXISTS idx_cards_owner ON payment_cards(user_id, account_id);
+
 CREATE TABLE IF NOT EXISTS transaction_class_defaults (
     class_code INTEGER PRIMARY KEY,
     group_name VARCHAR(80) NOT NULL,
@@ -164,6 +176,11 @@ CREATE TABLE IF NOT EXISTS orders (
 );
 
 ALTER TABLE orders
+    ADD COLUMN IF NOT EXISTS store_name VARCHAR(255),
+    ADD COLUMN IF NOT EXISTS store_address_id INTEGER,
+    ADD COLUMN IF NOT EXISTS party_contact_id INTEGER,
+    ADD COLUMN IF NOT EXISTS payment_review VARCHAR(16),
+    ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 1,
     ADD COLUMN IF NOT EXISTS planned_time TIME,
     ADD COLUMN IF NOT EXISTS ordered_time TIME,
     ADD COLUMN IF NOT EXISTS handling_time TIME,
@@ -248,6 +265,20 @@ CREATE TABLE IF NOT EXISTS receipts (
 ALTER TABLE receipts
     ADD COLUMN IF NOT EXISTS issued_time TIME;
 
+CREATE TABLE IF NOT EXISTS order_documents (
+    order_id INTEGER NOT NULL,
+    document_id INTEGER NOT NULL,
+    PRIMARY KEY (order_id, document_id),
+    FOREIGN KEY (order_id) REFERENCES orders(id)
+);
+
+CREATE TABLE IF NOT EXISTS receipt_documents (
+    receipt_id INTEGER NOT NULL,
+    document_id INTEGER NOT NULL,
+    PRIMARY KEY (receipt_id, document_id),
+    FOREIGN KEY (receipt_id) REFERENCES receipts(id)
+);
+
 CREATE TABLE IF NOT EXISTS flow (
     id INTEGER PRIMARY KEY AUTO_INCREMENT,
     user_id INTEGER NOT NULL,
@@ -304,6 +335,55 @@ ALTER TABLE flow
     ADD COLUMN IF NOT EXISTS paid_time TIME,
     ADD COLUMN IF NOT EXISTS due_time TIME,
     ADD COLUMN IF NOT EXISTS sort_time TIME;
+
+CREATE TABLE IF NOT EXISTS expenses (
+    id INTEGER PRIMARY KEY AUTO_INCREMENT,
+    user_id INTEGER NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 1,
+    flow_id INTEGER UNIQUE,
+    kind VARCHAR(32) NOT NULL,
+    title VARCHAR(255),
+    paid_on DATE NOT NULL,
+    paid_time VARCHAR(5),
+    amount_minor BIGINT NOT NULL CHECK (amount_minor > 0),
+    currency CHAR(3) NOT NULL,
+    charged_minor BIGINT,
+    tip_minor BIGINT,
+    persons INTEGER,
+    activity VARCHAR(255),
+    venue VARCHAR(255),
+    address_id INTEGER,
+    payment_method VARCHAR(40),
+    card_id INTEGER,
+    account_id INTEGER,
+    class_id INTEGER,
+    budget_id INTEGER,
+    project_id INTEGER,
+    receipt_id INTEGER,
+    note TEXT,
+    FOREIGN KEY (flow_id) REFERENCES flow(id)
+);
+CREATE INDEX IF NOT EXISTS idx_expenses_owner ON expenses(user_id, paid_on, id);
+ALTER TABLE expenses ADD COLUMN IF NOT EXISTS card_id INTEGER;
+
+CREATE TABLE IF NOT EXISTS refueling_expenses (
+    expense_id INTEGER PRIMARY KEY,
+    fuel_id INTEGER NOT NULL UNIQUE,
+    vehicle_ref VARCHAR(30),
+    fueled_at_utc DATETIME NOT NULL,
+    FOREIGN KEY (expense_id) REFERENCES expenses(id)
+);
+
+CREATE TABLE IF NOT EXISTS expense_items (
+    id INTEGER PRIMARY KEY AUTO_INCREMENT,
+    expense_id INTEGER NOT NULL,
+    description VARCHAR(255) NOT NULL,
+    product_id INTEGER,
+    quantity INTEGER NOT NULL CHECK (quantity > 0),
+    unit_price_minor BIGINT,
+    FOREIGN KEY (expense_id) REFERENCES expenses(id)
+);
+CREATE INDEX IF NOT EXISTS idx_expense_items ON expense_items(expense_id, id);
 
 CREATE INDEX IF NOT EXISTS idx_order_tracking_lookup
     ON order_tracking (order_id, user_id, status_id, id);
