@@ -166,6 +166,34 @@ DELIMITER ;
 ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS starting_odometer_value INT CHECK (starting_odometer_value >= 0);
 ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS cost_per_km_eur DECIMAL(10,4) CHECK (cost_per_km_eur >= 0);
 
+CREATE TABLE IF NOT EXISTS product_uses (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(150) NOT NULL UNIQUE,
+    status_id INT NOT NULL DEFAULT 1 CHECK (status_id IN (0, 1)),
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS vehicle_product_requirements (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    vehicle_id INT NOT NULL,
+    product_use_id INT NOT NULL,
+    position_label VARCHAR(100) NOT NULL DEFAULT '',
+    required_quantity DECIMAL(12,3) CHECK (required_quantity > 0),
+    unit_id INT,
+    specification VARCHAR(500),
+    oem_number VARCHAR(100),
+    note TEXT,
+    status_id INT NOT NULL DEFAULT 1 CHECK (status_id IN (1, 4)),
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (vehicle_id) REFERENCES vehicles(id),
+    FOREIGN KEY (product_use_id) REFERENCES product_uses(id),
+    CHECK ((required_quantity IS NULL) = (unit_id IS NULL))
+);
+
+CREATE INDEX IF NOT EXISTS idx_vehicle_requirements ON vehicle_product_requirements(user_id, vehicle_id, status_id);
+
 CREATE TABLE IF NOT EXISTS odometer_log (
     id INT AUTO_INCREMENT PRIMARY KEY,
     status_id INT DEFAULT 1,

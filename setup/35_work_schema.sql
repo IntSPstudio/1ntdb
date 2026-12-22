@@ -10,6 +10,9 @@ SET default_storage_engine=InnoDB;
 
 CREATE TABLE IF NOT EXISTS journal_entries (
     id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT,
+    context_ref VARCHAR(30),
+    detail_ref VARCHAR(30),
     status_id INT DEFAULT 1,
     entry_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     title VARCHAR(255),
@@ -23,6 +26,12 @@ CREATE TABLE IF NOT EXISTS journal_entries (
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 );
 
+-- Older CLI entries have no verified owner and stay outside personal histories.
+ALTER TABLE journal_entries
+    ADD COLUMN IF NOT EXISTS user_id INT,
+    ADD COLUMN IF NOT EXISTS context_ref VARCHAR(30),
+    ADD COLUMN IF NOT EXISTS detail_ref VARCHAR(30);
+CREATE INDEX IF NOT EXISTS idx_journal_owner ON journal_entries(user_id, id);
 CREATE INDEX IF NOT EXISTS idx_journal_entries_entry_at ON journal_entries(entry_at);
 CREATE INDEX IF NOT EXISTS idx_journal_entries_project_ref ON journal_entries(project_ref);
 CREATE INDEX IF NOT EXISTS idx_journal_entries_target_ref ON journal_entries(target_ref);
@@ -239,12 +248,3 @@ ALTER TABLE projects
     ADD COLUMN IF NOT EXISTS closes_time TIME;
 
 ALTER TABLE project_groups ADD COLUMN IF NOT EXISTS status_id INT NOT NULL DEFAULT 1;
-ALTER TABLE project_classes ADD COLUMN IF NOT EXISTS status_id INT NOT NULL DEFAULT 1;
-
-ALTER TABLE project_groups
-    ADD COLUMN IF NOT EXISTS description VARCHAR(500),
-    ADD COLUMN IF NOT EXISTS sort_order INT NOT NULL DEFAULT 0;
-
-ALTER TABLE project_classes
-    ADD COLUMN IF NOT EXISTS description VARCHAR(500),
-    ADD COLUMN IF NOT EXISTS sort_order INT NOT NULL DEFAULT 0;

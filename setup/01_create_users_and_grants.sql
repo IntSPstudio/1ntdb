@@ -19,9 +19,6 @@ CREATE USER IF NOT EXISTS '1ntdb_readonly'@'localhost'
 CREATE USER IF NOT EXISTS '1ntdb_osp_dev'@'localhost'
     IDENTIFIED BY 'change-me-osp-dev';
 
--- Application user.
--- No DELETE: the application should use status_id for soft delete.
--- No CREATE/ALTER/DROP/GRANT: schema changes should be done by an admin/migration user.
 GRANT SELECT, INSERT, UPDATE ON `system`.* TO '1ntdb_app'@'localhost';
 GRANT SELECT, INSERT, UPDATE ON `main`.* TO '1ntdb_app'@'localhost';
 GRANT SELECT, INSERT, UPDATE ON `products`.* TO '1ntdb_app'@'localhost';
@@ -32,7 +29,20 @@ GRANT SELECT, INSERT, UPDATE ON `finance`.* TO '1ntdb_app'@'localhost';
 GRANT SELECT, INSERT, UPDATE ON `miscellaneous`.* TO '1ntdb_app'@'localhost';
 GRANT SELECT, INSERT, UPDATE ON `observations`.* TO '1ntdb_app'@'localhost';
 
--- Read-only user.
+GRANT DELETE ON `main`.`contact_persons` TO '1ntdb_app'@'localhost';
+GRANT DELETE ON `main`.`contact_organizations` TO '1ntdb_app'@'localhost';
+GRANT DELETE ON `main`.`contact_context` TO '1ntdb_app'@'localhost';
+GRANT DELETE ON `main`.`contact_channels` TO '1ntdb_app'@'localhost';
+GRANT DELETE ON `main`.`contact_addresses` TO '1ntdb_app'@'localhost';
+GRANT DELETE ON `main`.`contact_relations` TO '1ntdb_app'@'localhost';
+
+GRANT DELETE ON `main`.`location_postal_codes` TO '1ntdb_app'@'localhost';
+GRANT DELETE ON `finance`.`expense_items` TO '1ntdb_app'@'localhost';
+GRANT DELETE ON `finance`.`receipt_documents` TO '1ntdb_app'@'localhost';
+GRANT DELETE ON `finance`.`order_documents` TO '1ntdb_app'@'localhost';
+
+GRANT DELETE ON `system`.`saved_views` TO '1ntdb_app'@'localhost';
+
 GRANT SELECT ON `system`.* TO '1ntdb_readonly'@'localhost';
 GRANT SELECT ON `main`.* TO '1ntdb_readonly'@'localhost';
 GRANT SELECT ON `products`.* TO '1ntdb_readonly'@'localhost';
@@ -43,7 +53,6 @@ GRANT SELECT ON `finance`.* TO '1ntdb_readonly'@'localhost';
 GRANT SELECT ON `miscellaneous`.* TO '1ntdb_readonly'@'localhost';
 GRANT SELECT ON `observations`.* TO '1ntdb_readonly'@'localhost';
 
--- Optional OSP-only development user.
 GRANT SELECT, INSERT, UPDATE ON `osp`.* TO '1ntdb_osp_dev'@'localhost';
 
 FLUSH PRIVILEGES;
