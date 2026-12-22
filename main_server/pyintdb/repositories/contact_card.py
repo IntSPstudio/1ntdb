@@ -23,22 +23,23 @@ def read_card(cur, contact, user_id):
     return contact
 
 
-def write_card(cur, contact_id, user_id, kind, sections):
+def write_card(cur, contact_id, user_id, kind, sections, *, creating: bool):
     opposite = {"person": "organization", "organization": "person"}.get(kind)
     for key in ("person", "organization"):
         if sections.get(key) and key != kind:
             raise ValueError("Contact details do not match the selected contact kind.")
-    if opposite:
+    if not creating and opposite and opposite not in sections:
         cur.execute(f"DELETE FROM {SECTIONS[opposite][0]} WHERE contact_id=?", (contact_id,))
     for key, value in sections.items():
         table, columns = SECTIONS[key]
         rows = (value or []) if key in COLLECTIONS else ([value] if value else [])
         previous = set()
         link_key = {"addresses": "location_id", "relations": "related_id"}.get(key)
-        if link_key:
+        if not creating and link_key:
             cur.execute(f"SELECT {link_key} FROM {table} WHERE contact_id=?", (contact_id,))
             previous = {r[link_key] for r in cur.fetchall()}
-        cur.execute(f"DELETE FROM {table} WHERE contact_id=?", (contact_id,))
+        if not creating:
+            cur.execute(f"DELETE FROM {table} WHERE contact_id=?", (contact_id,))
         for position, row in enumerate(rows):
             if key == "addresses" and row["location_id"] not in previous:
                 cur.execute("SELECT id FROM locations WHERE id=? AND status_id<>4", (row["location_id"],))

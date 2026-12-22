@@ -4,7 +4,7 @@ from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
 from pyintapi.core.settings import get_settings
-from pyintdb.repositories.product_repository import ProductRepository, _decode_extra_data, _encode_extra_data
+from pyintdb.repositories.product_repository import ProductRepository, _decode_extra_data, _encode_extra_data, resolve_weight_tracking
 from pyintdb.repositories.prefix_repository import PrefixRepository
 from pyintdb.core.weights import GRAMS_PER_UNIT
 from pyintdb.core.db import DatabaseUnavailable, db_cursor, mariadb
@@ -43,6 +43,17 @@ def stock_write(database):
 
 class StockLocationNotFound(RuntimeError):
     pass
+
+
+class StockEditConflict(RuntimeError):
+    pass
+
+
+def require_weight_tracking(cur, product_id):
+    cur.execute("SELECT weight_tracking FROM products WHERE id=?", (product_id,))
+    row = cur.fetchone()
+    if not row or row["weight_tracking"] == 0:
+        raise ValueError("Enable weight tracking in the catalog before recording weights.")
 
 
 def parse_public_ref_id(value: str, expected_prefix: str | None = None) -> int:
@@ -133,6 +144,8 @@ class StockRepository:
             if item is None:
                 raise ValueError("Inventory item was not found.")
             if details is not None:
+                if "tare_weight" in details:
+                    require_weight_tracking(cur, item["product_id"])
                 if "expiry_date" in details and details["expiry_date"] != str(item["expiry_date"] or ""):
                     item["expiry_estimated"] = False
                 if "manufacturer" in details:
@@ -174,9 +187,69 @@ class StockRepository:
                     raise ValueError("Select the stock location by its ID because the name is shared by multiple addresses.")
                 location = matches[0] if matches else self._get_or_create_location(cur, location_name, None, lock)
             location_id = location["id"]
-            cur.execute("UPDATE stock_items SET stock_location_id=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", (location_id, stock_item_id))
-            cur.execute("INSERT INTO stock_movements (product_id, stock_item_id, movement_type, quantity, from_location_id, to_location_id, reason) VALUES (?, ?, 'location_update', 0, ?, ?, 'Location changed')", (item["product_id"], stock_item_id, item.get("stock_location_id"), location_id))
+            self._move_item(cur, stock_item_id, item, location_id)
             return {"id": stock_item_id, "stock_location_id": location_id, "location": location["name"]}
+
+    @staticmethod
+    def _move_item(cur, item_id, item, location_id):
+        cur.execute("UPDATE stock_items SET stock_location_id=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", (location_id, item_id))
+        cur.execute("""INSERT INTO stock_movements (product_id, stock_item_id, movement_type, quantity,
+                       from_location_id, to_location_id, reason) VALUES (?, ?, 'location_update', 0, ?, ?, 'Location changed')""",
+                    (item["product_id"], item_id, item.get("stock_location_id"), location_id))
+
+    def edit_cells(self, rows: list[dict]) -> None:
+        settings = get_settings()
+        editable = {"current_quantity", "measured_weight", "stock_location_id", "expiry_date",
+                    "batch_number", "serial_number", "condition_name", "note"}
+        with stock_write(settings.db_products) as cur:
+            lock = self._start_location_write(cur, settings.db_backend.lower() == "sqlite")
+            for row in sorted(rows, key=lambda entry: entry["id"]):
+                item_id = row["id"]
+                cur.execute("""SELECT s.*, q.symbol AS quantity_unit, w.symbol AS weight_unit
+                               FROM stock_items s LEFT JOIN units q ON q.id=s.quantity_unit_id
+                               LEFT JOIN units w ON w.id=s.weight_unit_id
+                               WHERE s.id=? AND s.status_id <> 4""" + lock, (item_id,))
+                item = cur.fetchone()
+                if not item:
+                    raise StockEditConflict(f"Inventory item {item_id} is unavailable. Refresh the table.")
+                changes = {}
+                for key, value in row["after"].items():
+                    if key not in editable:
+                        raise ValueError("Unsupported inventory column.")
+                    current = item[key]
+                    unit = {"current_quantity": "quantity_unit", "measured_weight": "weight_unit"}.get(key)
+                    if unit and current is not None:
+                        current = Decimal(str(current))
+                    if key == "expiry_date" and current:
+                        current = date.fromisoformat(str(current))
+                    if current != row["before"][key] or (unit and item[unit] != row.get(unit)):
+                        raise StockEditConflict(f"Item {item_id}: {key} changed. Refresh before editing again.")
+                    if value != current:
+                        changes[key] = value
+                if "stock_location_id" in changes:
+                    target = changes.pop("stock_location_id")
+                    if not self._get_location(cur, target, lock):
+                        raise ValueError("Stock location was not found.")
+                    self._move_item(cur, item_id, item, target)
+                if not changes:
+                    continue
+                if "expiry_date" in changes:
+                    changes["expiry_estimated"] = False
+                if "current_quantity" in changes:
+                    changes["current_quantity"] = float(changes["current_quantity"])
+                    self._insert_quantity_log(cur, item_id, changes["current_quantity"], item["quantity_unit_id"],
+                                              "measurement", None, source="portal")
+                if "measured_weight" in changes:
+                    require_weight_tracking(cur, item["product_id"])
+                    if not item["weight_unit_id"]:
+                        raise ValueError("Set the weight unit in the inventory item first.")
+                    changes["measured_weight"] = float(changes["measured_weight"])
+                    self._insert_weight_log(cur, item_id, changes["measured_weight"], item["weight_unit_id"],
+                                            None, source="portal")
+                assignments = ", ".join(f"{key}=?" for key in changes)
+                values = [v.isoformat() if isinstance(v, date) else v for v in changes.values()]
+                cur.execute(f"UPDATE stock_items SET {assignments}, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                            (*values, item_id))
 
     def list_items(self) -> list[dict]:
         settings = get_settings()
@@ -185,7 +258,7 @@ class StockRepository:
                 si.id,
                 si.status_id, si.class_prefix, si.category_id, cat.name AS category,
                 si.product_id, si.batch_number, si.serial_number, si.manufactured_at, si.purchased_at, si.packaged_at, si.expiry_type,
-                p.name AS product_name,
+                p.name AS product_name, p.weight_tracking,
                 b.name AS manufacturer,
                 si.stock_location_id,
                 sl.name AS stock_location,
@@ -219,13 +292,14 @@ class StockRepository:
             with db_cursor(settings.db_products) as cur:
                 cur.execute(query)
                 items = cur.fetchall()
+                resolve_weight_tracking(cur, items, "product_id", "catalog_extra")
                 for item in items:
                     origins = _decode_extra_data(item.pop("extra_data")) or {}
                     catalog = _decode_extra_data(item.pop("catalog_extra")) or {}
                     tare = origins.get("tare_weight")
                     item["tare_weight"] = tare
                     gross = item["measured_weight"]
-                    item["contents_weight"] = round(float(gross) - float(tare), 3) if gross is not None and tare is not None else None
+                    item["contents_weight"] = round(float(gross) - float(tare), 3) if item["weight_tracking"] and gross is not None and tare is not None else None
                     item["made_in"] = origins.get("made_in", item.pop("catalog_country"))
                     item["raw_material_countries"] = origins.get("raw_material_countries", catalog.get("raw_material_countries", []))
                 return items
@@ -304,6 +378,10 @@ class StockRepository:
                     fallback_id=product.get("unit_id"),
                 )
                 defaults = _decode_extra_data(product["extra_data"]) or {}
+                if product["weight_tracking"] == 0:
+                    if measured_weight is not None or tare_weight is not None:
+                        raise ValueError("Enable weight tracking in the catalog before recording weights.")
+                    defaults = {k: v for k, v in defaults.items() if k not in ("gross_weight", "tare_weight")}
                 default_unit = defaults.get("gross_weight_unit") or product["unit_symbol"]
                 if default_unit not in GRAMS_PER_UNIT:
                     default_unit = "g"
@@ -474,6 +552,11 @@ class StockRepository:
         stock_item_id = parse_public_ref_id(stock_item_ref, stock_prefix)
         try:
             with db_cursor(settings.db_products) as cur:
+                cur.execute("SELECT product_id FROM stock_items WHERE id=?", (stock_item_id,))
+                stock = cur.fetchone()
+                if not stock:
+                    raise ValueError("Inventory item was not found.")
+                require_weight_tracking(cur, stock["product_id"])
                 supplied = (weight_unit or "").strip().lower()
                 if supplied == "lbs":
                     supplied = "lb"
@@ -539,7 +622,7 @@ class StockRepository:
     def _get_product_defaults(self, cur, product_id: int) -> dict | None:
         cur.execute(
             """
-            SELECT id, category_id, issued_prefix, default_manufacturer_brand_id, default_shelf_life_days, qty_value, unit_id, made_in, extra_data,
+            SELECT id, category_id, issued_prefix, default_manufacturer_brand_id, default_shelf_life_days, qty_value, unit_id, made_in, extra_data, weight_tracking,
                    (SELECT symbol FROM units WHERE units.id = products.unit_id) AS unit_symbol
             FROM products
             WHERE id = ?
@@ -581,6 +664,7 @@ class StockRepository:
         unit_id: int | None,
         event_type: str,
         note: str | None,
+        *, source: str = "cli",
     ) -> int | None:
         cur.execute(
             """
@@ -594,7 +678,7 @@ class StockRepository:
             )
             VALUES (?, ?, ?, ?, ?, ?)
             """,
-            (stock_item_id, quantity, unit_id, event_type, "cli", note),
+            (stock_item_id, quantity, unit_id, event_type, source, note),
         )
         return cur.lastrowid
 
@@ -605,6 +689,7 @@ class StockRepository:
         measured_weight: float,
         weight_unit_id: int | None,
         note: str | None,
+        *, source: str = "cli",
     ) -> int | None:
         cur.execute(
             """
@@ -617,6 +702,6 @@ class StockRepository:
             )
             VALUES (?, ?, ?, ?, ?)
             """,
-            (stock_item_id, measured_weight, weight_unit_id, "cli", note),
+            (stock_item_id, measured_weight, weight_unit_id, source, note),
         )
         return cur.lastrowid

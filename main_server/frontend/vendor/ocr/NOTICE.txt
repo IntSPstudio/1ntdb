@@ -1,0 +1,7 @@
+Tesseract.js-core 6.1.2 (Apache-2.0, see LICENSE)
+https://registry.npmjs.org/tesseract.js-core/-/tesseract.js-core-6.1.2.tgz
+Unmodified tesseract-core-lstm.js and tesseract-core-lstm.wasm.
+Language models from Tesseract (Apache-2.0), 4.0.0_best_int, decompressed:
+https://registry.npmjs.org/@tesseract.js-data/eng/-/eng-1.0.0.tgz
+https://registry.npmjs.org/@tesseract.js-data/fin/-/fin-1.0.0.tgz
+https://github.com/tesseract-ocr/tessdata_fast

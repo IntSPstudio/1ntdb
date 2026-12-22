@@ -1,6 +1,7 @@
 """Structured catalog details. All writes share the product transaction."""
 from pyintapi.core.settings import get_settings
 from pyintdb.core.db import db_cursor
+from pyintdb.core.barcodes import compact_product_code
 
 
 def product_options() -> dict:
@@ -74,6 +75,16 @@ def load_details(cur, rows):
         for row in products.values():
             row["subcategory_ids"] = [row["category_id"]] if row.pop("parent_id") else []
             row["properties"] = []
+            row["identifiers"] = []
+        cur.execute(f"""SELECT product_id, identifier, type FROM product_identifiers
+                        WHERE product_id IN ({marks}) AND status_id <> 4 ORDER BY sort_order, id""", ids)
+        for item in cur.fetchall():
+            row = products[item["product_id"]]
+            code = compact_product_code(item["identifier"])
+            kind = (item["type"] or "").strip() or "other"
+            if not row["identifiers"]:
+                row.update(identifier=code, identifier_type=kind)
+            row["identifiers"].append({"identifier": code, "identifier_type": kind})
         cur.execute(f"""SELECT l.product_id, l.category_id FROM product_category_links l
                         JOIN categories c ON c.id = l.category_id
                         WHERE l.product_id IN ({marks}) AND l.status_id <> 4 AND c.status_id <> 4

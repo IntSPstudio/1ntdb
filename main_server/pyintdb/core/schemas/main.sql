@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS location_groups (
 CREATE TABLE IF NOT EXISTS locations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     status_id INTEGER DEFAULT 1,
+    show_in_search INTEGER NOT NULL DEFAULT 1 CHECK (show_in_search IN (0, 1)),
     name TEXT NOT NULL,
     type_id INTEGER,
     group_id INTEGER,
@@ -43,6 +44,7 @@ CREATE TABLE IF NOT EXISTS location_group_memberships (
 CREATE TABLE IF NOT EXISTS contacts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     status_id INTEGER NOT NULL DEFAULT 1,
+    show_in_search INTEGER NOT NULL DEFAULT 1 CHECK (show_in_search IN (0, 1)),
     kind VARCHAR(20) CHECK (kind IN ('person','organization')),
     user_id INTEGER NOT NULL,
     type_id INTEGER REFERENCES location_types(id),
@@ -145,6 +147,16 @@ CREATE TABLE IF NOT EXISTS documents (
     extra_data TEXT,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS file_objects (
+    document_id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    mime_type VARCHAR(32) NOT NULL,
+    size_bytes BIGINT NOT NULL,
+    sha256 CHAR(64) NOT NULL,
+    UNIQUE (user_id, sha256),
+    FOREIGN KEY (document_id) REFERENCES documents(id)
 );
 
 CREATE TABLE IF NOT EXISTS document_links (

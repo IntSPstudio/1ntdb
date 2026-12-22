@@ -35,6 +35,11 @@ htmlcov/
 # Keep planned schema scripts in sql/ tracked.
 data/
 *.db
+*.mbtiles
+*.mbtiles.part
+*.osm.pbf
+*.osm.pbf.part
+*.sqlite.part
 *.db-shm
 *.db-wal
 *.db-journal
@@ -46,7 +51,6 @@ private-data/
 release/
 exports/
 backups/
-
 !/sql/*.sql
 *.sql.gz
 *.dump

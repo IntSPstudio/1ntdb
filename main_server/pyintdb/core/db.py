@@ -53,6 +53,16 @@ def sqlite_database_path(database: str) -> Path:
     return Path(settings.sqlite_data_dir) / f"{database}.db"
 
 
+def attach_database(cur, database: str) -> str:
+    """Address a second configured database in the current write transaction."""
+    if database not in configured_database_names():
+        raise ValueError("Unknown database.")
+    if get_settings().db_backend.lower() == "sqlite":
+        cur.execute("ATTACH DATABASE ? AS linked_db", (str(sqlite_database_path(database)),))
+        return "linked_db"
+    return "`" + database.replace("`", "``") + "`"
+
+
 def configured_database_names() -> list[str]:
     settings = get_settings()
     return [

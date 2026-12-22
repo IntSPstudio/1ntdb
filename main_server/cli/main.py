@@ -4,6 +4,7 @@ import json
 import re
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import click
 
@@ -48,6 +49,17 @@ def main() -> None:
     """1ntdb command line interface."""
 
 
+@main.group(name="plugin")
+def plugin_group() -> None:
+    """Manage local add-on identities."""
+
+
+@plugin_group.command(name="new-uuid")
+def plugin_new_uuid() -> None:
+    """Print a fresh UUIDv4 for a new package. Preserve it across updates."""
+    click.echo(str(uuid4()))
+
+
 @main.group(name="prefix")
 def prefix_group() -> None:
     """Browse the public reference prefix registry."""
@@ -90,7 +102,7 @@ def prefix_add(prefix, entity, database, table, extension):
 @click.argument("key")
 @click.option("--preferred", default=6000, type=int)
 def prefix_install_extension(key, preferred):
-    """Reserve a hundred prefixes for an extension and install known entries."""
+    """Reserve a legacy hundred-prefix block. Portal plugins allocate automatically."""
     try:
         start = PrefixRepository().install_extension(key, preferred)
     except ValueError as exc:
@@ -104,7 +116,7 @@ def view_group() -> None:
 
 
 @view_group.command(name="list")
-@click.option("--surface", type=click.Choice(["portal", "prvex"]))
+@click.option("--surface", type=click.Choice(["portal", "prvex", "ositium"]))
 def view_list(surface: str | None) -> None:
     """List view references and required navigation context."""
     print_json([dict(ref=view.ref, **asdict(view)) for view in VIEWS

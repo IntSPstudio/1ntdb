@@ -21,7 +21,7 @@ def create_product(data: ProductInput) -> ProductSummary:
 def update_product(product_id: int, data: ProductInput) -> ProductSummary:
     values = data.model_dump()
     for key in ("subcategory_ids", "deposit", "properties", "nutrition", "default_shelf_life_days",
-                "default_manufacturer", "category"):
+                "default_manufacturer", "category", "extra_data", "made_in"):
         if key not in data.model_fields_set:
             values.pop(key)
     product = ProductRepository().update(product_id, values)
@@ -42,6 +42,7 @@ def _to_summary(product: dict, prefix: str | None = None) -> ProductSummary:
     public_id = product.get("public_id") or f"{product.get('issued_prefix') or prefix or PrefixRepository().product_prefix()}-{product['id']}"
     mass = net_weight(product.get('qty_value'), product.get('unit_symbol'), product.get('extra_data') or {})
     return ProductSummary(
+        weight_tracking=product.get("weight_tracking", False),
         class_prefix=product.get("class_prefix"),
         subcategory_ids=product.get("subcategory_ids", []),
         properties=product.get("properties", []),
@@ -56,6 +57,7 @@ def _to_summary(product: dict, prefix: str | None = None) -> ProductSummary:
         default_manufacturer=product.get("default_manufacturer"),
         category=product.get("category"),
         category_id=product.get("category_id"),
+        identifiers=product.get("identifiers", []),
         identifier=compact_barcode(product["identifier"]) if product.get("identifier") else None,
         identifier_display=display_barcode(product.get("identifier"), product.get("identifier_type")),
         identifier_type=product.get("identifier_type"),
@@ -83,6 +85,6 @@ def get_product_by_identifier(identifier: str) -> ProductLookupResponse:
     return ProductLookupResponse(
         found=True,
         identifier=identifier,
-        identifier_type=product.get("identifier_type"),
+        identifier_type=product.get("matched_type", product.get("identifier_type")),
         product=_to_summary(product),
     )

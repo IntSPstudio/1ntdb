@@ -1,7 +1,7 @@
 import json
 
 from pyintdb.core.system_names import compact_name_sql
-from pyintdb.core.barcodes import compact_barcode
+from pyintdb.core.barcodes import compact_product_code, is_isbn
 
 from pyintdb.repositories.category_library import category_aliases
 from pyintdb.repositories.product_details import load_details, save_details
@@ -21,10 +21,42 @@ def _decode_extra_data(value: str | dict | None) -> dict | None:
     return decoded if isinstance(decoded, dict) else {"value": decoded}
 
 
+def resolve_weight_tracking(cur, rows, id_key="id", extra_key="extra_data"):
+    """Explicit choices override historical weights, including on older stock items."""
+    unknown = {row[id_key] for row in rows if row["weight_tracking"] is None}
+    measured = set()
+    ids = list(unknown)
+    for offset in range(0, len(ids), 500):
+        batch = tuple(ids[offset:offset + 500])
+        marks = ",".join("?" for _ in batch)
+        cur.execute(f"""SELECT DISTINCT s.product_id FROM stock_items s
+                        WHERE s.product_id IN ({marks}) AND (s.measured_weight IS NOT NULL OR EXISTS (
+                          SELECT 1 FROM stock_weight_log w WHERE w.stock_item_id=s.id AND w.status_id<>4))""", batch)
+        measured.update(row["product_id"] for row in cur.fetchall())
+    for row in rows:
+        if row["weight_tracking"] is None:
+            extra = _decode_extra_data(row.get(extra_key)) or {}
+            row["weight_tracking"] = row[id_key] in measured or any(
+                extra.get(field) is not None for field in ("gross_weight", "tare_weight"))
+        else:
+            row["weight_tracking"] = bool(row["weight_tracking"])
+
+
 def _encode_extra_data(value: dict | None) -> str | None:
     if value is None:
         return None
     return json.dumps(value, ensure_ascii=True, sort_keys=True)
+
+
+# Retain lookup support for pre-existing formatted barcodes and ISBNs.
+_CODE_MATCH = """pi.identifier = ? OR REPLACE(pi.identifier, ' ', '') = ?
+    OR (NOT (pi.identifier LIKE '____-%' AND pi.identifier NOT LIKE '____-%-%')
+        AND UPPER(REPLACE(REPLACE(pi.identifier, ' ', ''), '-', '')) = ?)"""
+
+
+def _code_params(code):
+    retail = code.isascii() and code.isdigit() and len(code) in (8, 12, 13, 14)
+    return code, code if retail else None, code if is_isbn(code) else None
 
 
 class ProductRepository:
@@ -35,14 +67,8 @@ class ProductRepository:
                 p.id, p.issued_prefix,
                 p.name,
                 u.symbol AS unit_symbol,
-                (SELECT pi.identifier FROM product_identifiers pi
-                 WHERE pi.product_id = p.id AND pi.status_id != 4
-                 ORDER BY pi.id LIMIT 1) AS identifier,
-                (SELECT pi.type FROM product_identifiers pi
-                 WHERE pi.product_id = p.id AND pi.status_id != 4
-                 ORDER BY pi.id LIMIT 1) AS identifier_type,
                 p.status_id,
-                p.default_shelf_life_days, p.qty_value,
+                p.weight_tracking, p.default_shelf_life_days, p.qty_value,
                 p.default_budget_ref,
                 p.made_in,
                 p.info,
@@ -82,6 +108,7 @@ class ProductRepository:
                     cur.execute(query)
                 rows = cur.fetchall()
                 load_details(cur, rows)
+                resolve_weight_tracking(cur, rows)
                 for row in rows:
                     row["extra_data"] = _decode_extra_data(row.get("extra_data"))
                 return rows
@@ -90,14 +117,13 @@ class ProductRepository:
 
     def get_by_identifier(self, identifier: str) -> dict | None:
         settings = get_settings()
-        query = """
+        query = f"""
             SELECT
                 p.id, p.issued_prefix,
                 p.name,
                 u.symbol AS unit_symbol,
-                pi.identifier,
                 p.status_id,
-                p.default_shelf_life_days, p.qty_value,
+                p.weight_tracking, p.default_shelf_life_days, p.qty_value,
                 p.default_budget_ref,
                 p.made_in,
                 p.info,
@@ -105,7 +131,7 @@ class ProductRepository:
                 b.name AS brand, m.name AS default_manufacturer,
                 p.category_id, c.name AS category, c.parent_id,
                 COALESCE(c.public_prefix, parent.public_prefix) AS class_prefix,
-                pi.type AS identifier_type,
+                pi.type AS matched_type,
                 p.extra_data
             FROM product_identifiers pi
             JOIN products p ON p.id = pi.product_id
@@ -114,19 +140,18 @@ class ProductRepository:
             LEFT JOIN categories c ON c.id = p.category_id
             LEFT JOIN categories parent ON parent.id = c.parent_id
             LEFT JOIN units u ON u.id = p.unit_id
-            WHERE (pi.identifier = ? OR REPLACE(pi.identifier, ' ', '') = ?)
+            WHERE ({_CODE_MATCH})
               AND pi.status_id != 4
               AND p.status_id != 4
             LIMIT 1
         """
         try:
             with db_cursor(settings.db_products) as cur:
-                canonical = compact_barcode(identifier)
-                legacy = canonical if canonical.isascii() and canonical.isdigit() and len(canonical) in (8, 12, 13, 14) else None
-                cur.execute(query, (canonical, legacy))
+                cur.execute(query, _code_params(compact_product_code(identifier)))
                 row = cur.fetchone()
                 if row is not None:
                     load_details(cur, [row])
+                    resolve_weight_tracking(cur, [row])
                     row["extra_data"] = _decode_extra_data(row.get("extra_data"))
                 return row
         except DatabaseUnavailable:
@@ -139,14 +164,8 @@ class ProductRepository:
                 p.id, p.issued_prefix,
                 p.name,
                 u.symbol AS unit_symbol,
-                (SELECT pi.identifier FROM product_identifiers pi
-                 WHERE pi.product_id = p.id AND pi.status_id != 4
-                 ORDER BY pi.id LIMIT 1) AS identifier,
-                (SELECT pi.type FROM product_identifiers pi
-                 WHERE pi.product_id = p.id AND pi.status_id != 4
-                 ORDER BY pi.id LIMIT 1) AS identifier_type,
                 p.status_id,
-                p.default_shelf_life_days, p.qty_value,
+                p.weight_tracking, p.default_shelf_life_days, p.qty_value,
                 p.default_budget_ref,
                 p.made_in,
                 p.info,
@@ -170,6 +189,7 @@ class ProductRepository:
             row = cur.fetchone()
             if row is not None:
                 load_details(cur, [row])
+                resolve_weight_tracking(cur, [row])
                 row["extra_data"] = _decode_extra_data(row.get("extra_data"))
             return row
 
@@ -187,9 +207,9 @@ class ProductRepository:
                 """
                 INSERT INTO products (
                     name, brand_id, category_id, default_shelf_life_days, qty_value, unit_id,
-                    default_budget_ref, made_in, info, note, extra_data, default_manufacturer_brand_id
+                    default_budget_ref, made_in, info, note, extra_data, default_manufacturer_brand_id, weight_tracking
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     data["name"],
@@ -204,6 +224,7 @@ class ProductRepository:
                     data.get("note"),
                     _encode_extra_data(data.get("extra_data")),
                     self._get_or_create_brand(cur, data.get("default_manufacturer")),
+                    data.get("weight_tracking"),
                 ),
             )
             product_id = cur.lastrowid
@@ -223,8 +244,7 @@ class ProductRepository:
             cur.execute("UPDATE products SET issued_prefix = ? WHERE id = ?",
                         (data.get("class_prefix") or issued_prefix or PrefixRepository().product_prefix(), product_id))
 
-            if data.get("identifier"):
-                self._save_identifier(cur, product_id, data)
+            self._save_identifiers(cur, product_id, data)
         return self.get_by_id(product_id)
 
     def update(self, product_id: int, data: dict) -> dict | None:
@@ -246,14 +266,15 @@ class ProductRepository:
                 SET name = ?,
                     brand_id = ?,
                     category_id = CASE WHEN ? THEN ? ELSE category_id END,
+                    weight_tracking = COALESCE(?, weight_tracking),
                     default_shelf_life_days = CASE WHEN ? THEN ? ELSE default_shelf_life_days END,
                     qty_value = ?,
                     unit_id = ?,
                     default_budget_ref = ?,
-                    made_in = ?,
+                    made_in = CASE WHEN ? THEN ? ELSE made_in END,
                     info = ?,
                     note = ?,
-                    extra_data = ?,
+                    extra_data = CASE WHEN ? THEN ? ELSE extra_data END,
                     default_manufacturer_brand_id = CASE WHEN ? THEN ? ELSE default_manufacturer_brand_id END,
                     updated_at = CURRENT_TIMESTAMP
                 WHERE id = ?
@@ -263,38 +284,52 @@ class ProductRepository:
                     data["name"],
                     brand_id,
                     "category" in data or bool(data.get("class_prefix")), category_id,
+                    data.get("weight_tracking"),
                     "default_shelf_life_days" in data,
                     data.get("default_shelf_life_days"),
                     data.get("qty_value"),
                     unit_id,
                     data.get("default_budget_ref"),
-                    data.get("made_in"),
+                    "made_in" in data, data.get("made_in"),
                     data.get("info"),
                     data.get("note"),
-                    _encode_extra_data(data.get("extra_data")),
+                    "extra_data" in data, _encode_extra_data(data.get("extra_data")),
                     "default_manufacturer" in data, self._get_or_create_brand(cur, data.get("default_manufacturer")),
                     product_id,
                 ),
             )
             save_details(cur, product_id, data, category_id)
-            if data.get("identifier"):
-                self._save_identifier(cur, product_id, data)
+            self._save_identifiers(cur, product_id, data)
         return self.get_by_id(product_id)
 
     @staticmethod
-    def _save_identifier(cur, product_id, data):
-        values = (product_id, compact_barcode(data["identifier"]), data.get("identifier_type"))
-        sql = "INSERT INTO product_identifiers (product_id, identifier, type) VALUES (?, ?, ?)"
-        # Saving a catalog form must not move another product's barcode.
-        if get_settings().db_backend.lower() == "sqlite":
-            sql += " ON CONFLICT(identifier, type) DO UPDATE SET status_id = 1"
+    def _save_identifiers(cur, product_id, data):
+        items = data.get("identifiers")
+        replace = items is not None
+        if replace:
+            cur.execute("""UPDATE product_identifiers SET status_id = 4, updated_at = CURRENT_TIMESTAMP
+                           WHERE product_id = ? AND status_id <> 4""", (product_id,))
+        elif data.get("identifier"):
+            items = [data]
         else:
-            sql += " ON DUPLICATE KEY UPDATE status_id = 1"
-        cur.execute(sql, values)
-        if values[2] is not None:
-            cur.execute("SELECT product_id FROM product_identifiers WHERE identifier = ? AND type = ?", values[1:])
-            if cur.fetchone()["product_id"] != product_id:
+            return
+
+        for position, item in enumerate(items):
+            code = compact_product_code(item["identifier"])
+            kind = (item.get("identifier_type") or "").strip() or "other"
+            cur.execute(f"""SELECT id, product_id, sort_order FROM product_identifiers pi
+                            WHERE {_CODE_MATCH} ORDER BY id""", _code_params(code))
+            existing = cur.fetchall()
+            if any(row["product_id"] != product_id for row in existing):
                 raise ValueError("This identifier already belongs to another product.")
+            if existing:
+                row = existing[0]
+                cur.execute("""UPDATE product_identifiers SET identifier = ?, type = ?, status_id = 1,
+                               sort_order = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?""",
+                            (code, kind, position if replace else row["sort_order"], row["id"]))
+            else:
+                cur.execute("""INSERT INTO product_identifiers (product_id, identifier, type, sort_order)
+                               VALUES (?, ?, ?, ?)""", (product_id, code, kind, position if replace else 999999))
 
     def delete(self, product_id: int) -> bool:
         settings = get_settings()

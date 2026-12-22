@@ -14,7 +14,8 @@ STANDARD = """
 1040 correspondence main.correspondence
 1050 task miscellaneous.task_items
 1060 journal_entry work.journal_entries
-1070 notebook miscellaneous.notebooks
+1070 notebook work.note_books
+1071 notebook_page work.note_pages
 1500 finance_flow finance.flow
 1510 budget finance.budgets
 1520 receipt finance.receipts
@@ -44,6 +45,7 @@ STANDARD = """
 3520 specialized_tool products.products
 3600 paint products.products
 3700 food_and_drinks products.products
+3800 vehicle_and_equipment_parts products.products
 4000 cleaning_product products.products
 4010 clothing_and_linen products.products
 4020 food_log main.food_log

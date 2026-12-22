@@ -1,5 +1,23 @@
 """Canonical storage and human-readable grouping for retail barcodes."""
 
+import re
+
+
+def is_isbn(code: str) -> bool:
+    if re.fullmatch(r"[0-9]{9}[0-9X]", code):
+        return sum((10 - i) * (10 if d == "X" else int(d)) for i, d in enumerate(code)) % 11 == 0
+    if re.fullmatch(r"97[89][0-9]{10}", code):
+        return sum((3 if i % 2 else 1) * int(d) for i, d in enumerate(code)) % 10 == 0
+    return False
+
+
+def compact_product_code(value: str) -> str:
+    value = value.strip()
+    code = re.sub(r"[-\s]", "", value).upper()
+    if is_isbn(code) and not re.fullmatch(r"[0-9]{4}-[0-9]+", value):
+        return code
+    return compact_barcode(value)
+
 
 def compact_barcode(value: str) -> str:
     digits = "".join(value.split())

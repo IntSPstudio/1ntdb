@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from pyintdb.repositories.prefix_repository import PrefixRepository
 from pyintapi.core.settings import get_settings
 from pyintdb.core.system_names import compact_name_sql
-from pyintdb.core.db import DatabaseUnavailable, db_cursor
+from pyintdb.core.db import DatabaseUnavailable, attach_database, db_cursor
 
 
 def _decode_extra_data(value: str | dict | None) -> dict | None:
@@ -222,10 +222,16 @@ class FleetRepository:
             return {"id": reading_id, "vehicle_id": vehicle_id, "registration_number": registration_number,
                     "odometer_value": odometer_value, "recorded_at": _timestamp_with_zone(recorded_at)}
 
-    def record_fuel(self, data: dict) -> dict:
+    def record_fuel(self, data: dict, review: dict | None = None) -> dict:
         settings = get_settings()
         fueled_at = _utc_timestamp(data.get("fueled_at_utc"))
+        if review and settings.db_backend.lower() == "sqlite":
+            # Initialize the finance schema before attaching its file.
+            with db_cursor(settings.db_finance):
+                pass
         with db_cursor(settings.db_fleet) as cur:
+            if review:
+                finance = attach_database(cur, settings.db_finance)
             cur.execute("SELECT id, current_odometer_value FROM vehicles WHERE upper(registration_number)=upper(?) AND status_id != 4 LIMIT 1", (data["registration_number"],))
             vehicle = cur.fetchone()
             if vehicle is None:
@@ -255,7 +261,20 @@ class FleetRepository:
                  defaults["odometer_unit"] if data.get("trip_meter_value") is not None else None,
                  data.get("reported_consumption_l_per_100km"), data.get("reported_cost_per_km_eur")),
             )
-            return {"id": cur.lastrowid}
+            fuel_id = cur.lastrowid
+            if review:
+                cur.execute(f"""INSERT INTO {finance}.expenses
+                            (user_id,kind,title,paid_on,paid_time,amount_minor,currency,venue,address_id)
+                            VALUES (?,'vehicle',?,?,?,?,?,?,?)""",
+                            (review["user_id"], data["registration_number"][:255], fueled_at[:10],
+                             fueled_at[11:16], review["amount_minor"], data["currency"],
+                             review["venue"], review["address_id"]))
+                expense_id = cur.lastrowid
+                cur.execute(f"""INSERT INTO {finance}.refueling_expenses
+                            (expense_id,fuel_id,vehicle_ref,fueled_at_utc)
+                            SELECT ?,?,public_ref,? FROM vehicles WHERE id=?""",
+                            (expense_id, fuel_id, fueled_at, vehicle_id))
+            return {"id": fuel_id}
 
     def list_vin_data(self) -> list[dict]:
         settings = get_settings()

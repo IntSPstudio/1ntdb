@@ -2,6 +2,8 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, field_validator, model_validator
 
+from pyintdb.core.barcodes import compact_product_code
+
 TareWeight = Annotated[float, Field(ge=0, le=999999999.999, allow_inf_nan=False)]
 
 
@@ -38,7 +40,19 @@ class Nutrition(BaseModel):
         return self
 
 
+class ProductIdentifier(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    identifier: str = Field(min_length=1, max_length=50)
+    identifier_type: str = Field(min_length=1, max_length=20)
+
+    @field_validator("identifier")
+    @classmethod
+    def normalize(cls, value):
+        return compact_product_code(value)
+
+
 class ProductSummary(BaseModel):
+    weight_tracking: bool = False
     class_prefix: str | None = None
     subcategory_ids: list[int] = Field(default_factory=list)
     properties: list[str] = Field(default_factory=list)
@@ -54,6 +68,7 @@ class ProductSummary(BaseModel):
     default_manufacturer: str | None = Field(default=None, max_length=150)
     category: str | None = None
     identifier: str | None = None
+    identifiers: list[ProductIdentifier] = Field(default_factory=list)
     identifier_display: str | None = None
     identifier_type: str | None = None
     unit_symbol: str | None = None
@@ -68,6 +83,7 @@ class ProductSummary(BaseModel):
 
 
 class ProductInput(BaseModel):
+    weight_tracking: bool | None = Field(default=None, strict=True)
     new_subcategories: list[CategoryName] = Field(default_factory=list, max_length=100)
     subcategory_ids: list[CategoryId] | None = Field(default=None, max_length=100)
     properties: list[Key] | None = Field(default=None, max_length=100)
@@ -80,8 +96,21 @@ class ProductInput(BaseModel):
     brand: str | None = None
     default_manufacturer: str | None = Field(default=None, max_length=150)
     category: str | None = None
-    identifier: str | None = None
-    identifier_type: str | None = "ean13"
+    identifiers: list[ProductIdentifier] | None = None
+    identifier: str | None = Field(default=None, max_length=50)
+    identifier_type: str | None = Field(default="ean13", max_length=20)
+
+    @model_validator(mode="after")
+    def validate_identifiers(self):
+        if self.identifiers is not None:
+            if self.identifier:
+                raise ValueError("Use either identifiers or identifier.")
+            if len({item.identifier for item in self.identifiers}) != len(self.identifiers):
+                raise ValueError("Enter each identifier only once.")
+        elif self.identifier and not self.identifier.strip():
+            raise ValueError("Enter a non-empty identifier.")
+        return self
+
     default_shelf_life_days: int | None = Field(default=None, ge=0, le=2_147_483_647, strict=True)
     qty_value: float | None = None
     unit_symbol: str | None = None

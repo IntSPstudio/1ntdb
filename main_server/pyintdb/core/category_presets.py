@@ -257,6 +257,24 @@ Snack bars|Välipalapatukat
 Baby food|Lastenruoat
 Sports nutrition|Urheiluravinteet
 
+vehicle_and_equipment_parts|Vehicle and equipment parts and accessories|Ajoneuvojen ja kaluston osat ja tarvikkeet
+Engine parts|Moottorin osat
+Transmission parts|Voimansiirron osat
+Brake parts|Jarruosat
+Suspension parts|Alustan osat
+Electrical components|Sähköjärjestelmän osat
+Lighting|Valaisimet
+Heating systems|Lämmitysjärjestelmät
+Parking heater parts|Seisontalämmittimien osat
+Cooling system parts|Jäähdytysjärjestelmän osat
+Fuel system parts|Polttoainejärjestelmän osat
+Exhaust system parts|Pakoputkiston osat
+Hydraulic components|Hydrauliikan osat
+Pneumatic components|Paineilmajärjestelmän osat
+Body parts|Korin osat
+Interior accessories|Sisätilan tarvikkeet
+Trailer parts|Perävaunujen osat
+
 cleaning_product|Cleaning products|Puhdistustuotteet
 All-purpose cleaners|Yleispuhdistusaineet
 Dishwashing liquids|Astianpesuaineet

@@ -2,7 +2,7 @@ from typing import Literal
 from decimal import Decimal
 from typing import Annotated
 
-from pydantic import AwareDatetime, BaseModel, Field, StringConstraints
+from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, field_validator
 
 KilometerCost = Annotated[Decimal, Field(ge=0, max_digits=10, decimal_places=4)]
 
@@ -111,7 +111,7 @@ class FuelInput(BaseModel):
     energy_source_id: int | None = Field(default=None, gt=0)
     fuel_type: str | None = None
     unit: str | None = "l"
-    total_price: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    total_price: float | None = Field(default=None, allow_inf_nan=False)
     currency: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[A-Z]{3}$")] | None = None
     trip_meter_value: Decimal | None = Field(default=None, ge=0, max_digits=10, decimal_places=2)
     reported_consumption_l_per_100km: Decimal | None = Field(default=None, ge=0, max_digits=8, decimal_places=3)
@@ -120,6 +120,12 @@ class FuelInput(BaseModel):
     address_id: Annotated[int, Field(gt=0, le=2147483647)] | None = None
     product_ref: str | None = None
     note: str | None = None
+
+    @field_validator("total_price")
+    @classmethod
+    def receipt_total(cls, value: float | None) -> float | None:
+        return abs(value) if value is not None else None
+
 
 class FleetLookupInput(BaseModel):
     unit: Literal["l", "kWh", "kg"] = "l"

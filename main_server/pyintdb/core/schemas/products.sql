@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS products (
     name TEXT NOT NULL,
     brand_id INTEGER,
     category_id INTEGER,
+    weight_tracking BOOLEAN DEFAULT NULL,
     default_shelf_life_days INTEGER CHECK (default_shelf_life_days >= 0),
     qty_value REAL,
     unit_id INTEGER,
@@ -98,13 +99,14 @@ CREATE TABLE IF NOT EXISTS product_identifiers (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     status_id INTEGER DEFAULT 1,
     product_id INTEGER NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 999999,
     identifier TEXT NOT NULL,
     type TEXT,
     info TEXT,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
-    UNIQUE (identifier, type)
+    UNIQUE (identifier)
 );
 
 CREATE TABLE IF NOT EXISTS product_prices (
@@ -251,7 +253,8 @@ CREATE INDEX IF NOT EXISTS idx_identifier_value ON product_identifiers(identifie
 INSERT INTO units (name, symbol) VALUES
 ('gram', 'g'), ('kilogram', 'kg'), ('milliliter', 'ml'),
 ('desiliter', 'dl'), ('liter', 'l'), ('piece', 'pcs'),
-('meter', 'm'), ('centimeter', 'cm'), ('millimeter', 'mm'), ('milligram', 'mg'), ('pound', 'lb'), ('ounce', 'oz')
+('meter', 'm'), ('centimeter', 'cm'), ('millimeter', 'mm'), ('milligram', 'mg'), ('pound', 'lb'), ('ounce', 'oz'),
+('bag', 'bag'), ('set', 'set')
 ON CONFLICT(name) DO UPDATE SET symbol = excluded.symbol;
 
 CREATE TABLE IF NOT EXISTS category_library (

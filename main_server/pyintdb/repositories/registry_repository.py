@@ -6,7 +6,7 @@ from pyintdb.repositories.contact_card import read_card, write_card
 
 FUEL_STATION_GROUP = "fuel_stations"
 CONTACT_FIELDS = """
-    SELECT c.id, c.kind, c.name, p.given_names, p.call_name, p.surname, p.nickname, p.birth_surname, p.former_names, o.legal_name, o.trading_names, c.email, c.phone, c.note, c.type_id,
+    SELECT c.id, c.show_in_search, c.kind, c.name, p.given_names, p.call_name, p.surname, p.nickname, p.birth_surname, p.former_names, o.legal_name, o.trading_names, c.email, c.phone, c.note, c.type_id,
            COALESCE(t.display_name, t.name) AS contact_type
     FROM contacts AS c LEFT JOIN location_types AS t ON t.id = c.type_id
     LEFT JOIN contact_persons p ON p.contact_id=c.id
@@ -14,51 +14,60 @@ CONTACT_FIELDS = """
 """
 
 
+def _with_visibility(row: dict | None) -> dict | None:
+    if row is not None:
+        row["show_in_search"] = bool(row["show_in_search"])
+    return row
+
+
 class RegistryRepository:
     def get_contact(self, user_id: int, contact_id: int) -> dict | None:
         with db_cursor(get_settings().db_main) as cur:
             cur.execute(CONTACT_FIELDS + "WHERE c.id = ? AND c.user_id = ? AND c.status_id <> 4", (contact_id, user_id))
-            return cur.fetchone()
+            return _with_visibility(cur.fetchone())
 
     def contact_card(self, user_id: int, contact_id: int) -> dict | None:
         with db_cursor(get_settings().db_main) as cur:
             cur.execute(CONTACT_FIELDS + "WHERE c.id=? AND c.user_id=? AND c.status_id<>4", (contact_id, user_id))
             row = cur.fetchone()
-            return read_card(cur, row, user_id) if row else None
+            return _with_visibility(read_card(cur, row, user_id)) if row else None
 
     def list_contacts(self, user_id: int) -> list[dict]:
         with db_cursor(get_settings().db_main) as cur:
             cur.execute(CONTACT_FIELDS + "WHERE c.user_id = ? AND c.status_id != 4 ORDER BY c.name, c.id", (user_id,))
-            return cur.fetchall()
+            return [_with_visibility(row) for row in cur.fetchall()]
 
     def save_contact(
         self, user_id: int, name: str, email: str | None, phone: str | None, note: str | None,
         type_id: int | None = None, *, contact_id: int | None = None, replace_type: bool = True,
-        kind: str | None = None, sections: dict | None = None,
+        kind: str | None = None, sections: dict | None = None, show_in_search: bool | None = None,
     ) -> dict | None:
         settings = get_settings()
         with db_cursor(settings.db_main) as cur:
             if type_id is not None:
                 self._require_type(cur, type_id, settings.db_backend.lower() == "sqlite")
-            if contact_id is None:
-                cur.execute("INSERT INTO contacts (user_id, name, email, phone, note, type_id) VALUES (?, ?, ?, ?, ?, ?)",
-                            (user_id, name, email, phone, note, type_id))
+            creating = contact_id is None
+            if creating:
+                cur.execute("INSERT INTO contacts (user_id, name, email, phone, note, type_id, show_in_search) "
+                            "VALUES (?, ?, ?, ?, ?, ?, COALESCE(?, 1))",
+                            (user_id, name, email, phone, note, type_id, show_in_search))
                 contact_id = cur.lastrowid
             else:
                 cur.execute("""
                     UPDATE contacts SET name = ?, email = ?, phone = ?, note = ?,
+                        show_in_search = COALESCE(?, show_in_search),
                         type_id = CASE WHEN ? THEN ? ELSE type_id END, updated_at = CURRENT_TIMESTAMP
                     WHERE id = ? AND user_id = ? AND status_id != 4
-                """, (name, email, phone, note, replace_type, type_id, contact_id, user_id))
+                """, (name, email, phone, note, show_in_search, replace_type, type_id, contact_id, user_id))
             cur.execute("SELECT kind FROM contacts WHERE id=? AND user_id=? AND status_id<>4", (contact_id, user_id))
             row = cur.fetchone()
             if not row:
                 return None
             if kind is not None:
                 cur.execute("UPDATE contacts SET kind=? WHERE id=? AND user_id=?", (kind, contact_id, user_id))
-            write_card(cur, contact_id, user_id, kind or row["kind"], sections or {})
+            write_card(cur, contact_id, user_id, kind or row["kind"], sections or {}, creating=creating)
             cur.execute(CONTACT_FIELDS + "WHERE c.id=? AND c.user_id=?", (contact_id, user_id))
-            return cur.fetchone()
+            return _with_visibility(cur.fetchone())
 
     def remove_contact(self, user_id: int, contact_id: int) -> bool:
         with db_cursor(get_settings().db_main) as cur:
@@ -125,7 +134,7 @@ class RegistryRepository:
     def list_addresses(self) -> list[dict]:
         with db_cursor(get_settings().db_main) as cur:
             cur.execute("""
-                SELECT locations.id, locations.name, address1, address2, postcode, city, country,
+                SELECT locations.id, locations.name, locations.show_in_search, locations.lat, locations.lon, address1, address2, postcode, city, country,
                        type_id, group_id, COALESCE(location_types.display_name, location_types.name) AS location_type
                 FROM locations LEFT JOIN location_types ON location_types.id = locations.type_id
                 WHERE locations.status_id != 4
@@ -142,6 +151,7 @@ class RegistryRepository:
                 if membership["location_id"] in groups_by_address:
                     groups_by_address[membership["location_id"]].add(membership["group_id"])
             for address in addresses:
+                _with_visibility(address)
                 address["group_ids"] = sorted(groups_by_address[address["id"]])
             return addresses
 
@@ -234,7 +244,8 @@ class RegistryRepository:
     def save_address(
         self, name: str, address1: str | None, address2: str | None, postcode: str | None,
         city: str | None, country: str | None, type_id: int | None, group_ids: list[int] | None = None,
-        *, address_id: int | None = None,
+        *, address_id: int | None = None, show_in_search: bool | None = None,
+        coordinates: tuple[float | None, float | None] | None = None,
     ) -> dict | None:
         settings = get_settings()
         with db_cursor(settings.db_main) as cur:
@@ -289,8 +300,12 @@ class RegistryRepository:
             cur.execute("SELECT id FROM locations WHERE id = ? AND status_id != 4", (address_id,))
             address = cur.fetchone()
             if address is not None:
-                cur.execute("UPDATE locations SET country_code=? WHERE id=?", (country_code, address_id))
-                cur.execute("DELETE FROM location_postal_codes WHERE location_id=?", (address_id,))
+                if coordinates is not None:
+                    cur.execute("UPDATE locations SET lat=?, lon=? WHERE id=?", (*coordinates, address_id))
+                cur.execute("UPDATE locations SET country_code=?, show_in_search=COALESCE(?, show_in_search) "
+                            "WHERE id=?", (country_code, show_in_search, address_id))
+                if legacy is not None:
+                    cur.execute("DELETE FROM location_postal_codes WHERE location_id=?", (address_id,))
                 if postal:
                     cur.execute("INSERT INTO location_postal_codes (location_id, postal_code_id) VALUES (?, ?)",
                                 (address_id, postal["id"]))

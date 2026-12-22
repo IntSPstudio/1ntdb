@@ -1,6 +1,6 @@
 from typing import Annotated, Literal
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator, StrictBool, StringConstraints
 
 from pyintapi.models.contact import (
     ContactAddress, ContactChannel, ContactContext, ContactRelation, OrganizationDetails, PersonDetails,
@@ -10,6 +10,7 @@ from pyintapi.models.contact import (
 class ContactInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    show_in_search: StrictBool = True
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=150)]
     email: Annotated[str, StringConstraints(strip_whitespace=True, max_length=254, pattern=r"^[^\s@]+@[^\s@]+$")] | None = None
     phone: Annotated[str, StringConstraints(strip_whitespace=True, max_length=50)] | None = None
@@ -25,8 +26,18 @@ class ContactInput(BaseModel):
 
 
 class AddressInput(BaseModel):
+    lat: Annotated[float, Field(strict=True, ge=-90, le=90)] | None = None
+    lon: Annotated[float, Field(strict=True, ge=-180, le=180)] | None = None
+
+    @model_validator(mode="after")
+    def check_coordinates(self) -> "AddressInput":
+        if (self.lat is None) != (self.lon is None) or ("lat" in self.model_fields_set) != ("lon" in self.model_fields_set):
+            raise ValueError("Supply both latitude and longitude or clear both.")
+        return self
+
     model_config = ConfigDict(extra="forbid")
 
+    show_in_search: StrictBool = True
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
     address1: Annotated[str, StringConstraints(strip_whitespace=True, max_length=255)] | None = None
     address2: Annotated[str, StringConstraints(strip_whitespace=True, max_length=255)] | None = None

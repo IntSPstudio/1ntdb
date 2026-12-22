@@ -1,5 +1,8 @@
 CREATE TABLE IF NOT EXISTS journal_entries (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER,
+    context_ref TEXT,
+    detail_ref TEXT,
     status_id INTEGER DEFAULT 1,
     entry_at TEXT DEFAULT CURRENT_TIMESTAMP,
     title TEXT,
@@ -44,6 +47,7 @@ CREATE TABLE IF NOT EXISTS note_books (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL,
     status_id INTEGER NOT NULL DEFAULT 1,
+    show_in_search INTEGER NOT NULL DEFAULT 1 CHECK (show_in_search IN (0, 1)),
     name TEXT NOT NULL,
     description TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -116,6 +120,8 @@ CREATE TABLE IF NOT EXISTS project_groups (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INT NOT NULL,
     status_id INT NOT NULL DEFAULT 1,
+    description VARCHAR(500),
+    sort_order INT NOT NULL DEFAULT 0,
     name VARCHAR(150) NOT NULL,
     UNIQUE (user_id, name),
     UNIQUE (id, user_id)
@@ -126,6 +132,8 @@ CREATE TABLE IF NOT EXISTS project_classes (
     user_id INT NOT NULL,
     status_id INT NOT NULL DEFAULT 1,
     group_id INT NOT NULL,
+    description VARCHAR(500),
+    sort_order INT NOT NULL DEFAULT 0,
     name VARCHAR(150) NOT NULL,
     UNIQUE (group_id, name),
     UNIQUE (id, group_id, user_id),
@@ -160,3 +168,52 @@ CREATE TABLE IF NOT EXISTS projects (
     FOREIGN KEY (class_id, group_id, user_id) REFERENCES project_classes (id, group_id, user_id),
     FOREIGN KEY (parent_project_id, user_id) REFERENCES projects (id, user_id)
 );
+
+-- Timtra stores UTC timestamps. The revision serializes commands across devices.
+CREATE TABLE IF NOT EXISTS timtra_revisions (
+    user_id INT PRIMARY KEY,
+    revision BIGINT NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS time_sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INT NOT NULL,
+    started_at TEXT NOT NULL,
+    ended_at TEXT,
+    open_owner INT GENERATED ALWAYS AS (CASE WHEN ended_at IS NULL THEN user_id END) STORED,
+    UNIQUE (open_owner),
+    UNIQUE (id, user_id),
+    CHECK (ended_at IS NULL OR ended_at >= started_at)
+);
+
+CREATE TABLE IF NOT EXISTS time_entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INT NOT NULL,
+    session_id INT NOT NULL,
+    project_id INT NOT NULL,
+    started_at TEXT NOT NULL,
+    ended_at TEXT,
+    open_owner INT GENERATED ALWAYS AS (CASE WHEN ended_at IS NULL THEN user_id END) STORED,
+    UNIQUE (open_owner),
+    UNIQUE (id, user_id, session_id, project_id),
+    FOREIGN KEY (session_id, user_id) REFERENCES time_sessions (id, user_id),
+    FOREIGN KEY (project_id, user_id) REFERENCES projects (id, user_id),
+    CHECK (ended_at IS NULL OR ended_at >= started_at)
+);
+
+CREATE TABLE IF NOT EXISTS time_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INT NOT NULL,
+    session_id INT NOT NULL,
+    time_entry_id INT NOT NULL,
+    project_id INT NOT NULL,
+    event_at TEXT NOT NULL,
+    info TEXT NOT NULL,
+    FOREIGN KEY (time_entry_id, user_id, session_id, project_id)
+        REFERENCES time_entries (id, user_id, session_id, project_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON time_sessions(user_id, id);
+CREATE INDEX IF NOT EXISTS idx_entries_user ON time_entries(user_id, id);
+CREATE INDEX IF NOT EXISTS idx_entries_project ON time_entries(user_id, project_id, id);
+CREATE INDEX IF NOT EXISTS idx_events_user ON time_events(user_id, id);

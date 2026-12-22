@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import Field
 
 from pyintapi.core.auth import require_local_or_current_user
+from pyintapi.models.lookup import SearchInput
 from pyintapi.models.products import ProductInput, ProductLookupResponse, ProductSummary
 from pyintapi.services.product_service import (
     create_product,
@@ -58,6 +59,11 @@ def product_update(
 @router.delete("/{product_id}", status_code=204, dependencies=[Depends(require_local_or_current_user)])
 def product_delete(product_id: int) -> None:
     delete_product(product_id)
+
+
+@router.post("/lookup", response_model=ProductLookupResponse)
+def product_lookup(data: SearchInput) -> ProductLookupResponse:
+    return get_product_by_identifier(data.query)
 
 
 @router.get("/{identifier}", response_model=ProductLookupResponse)

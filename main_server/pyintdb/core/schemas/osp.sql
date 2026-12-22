@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS version_history (
     version TEXT,
     info TEXT,
     change_reason TEXT,
+    event_at TEXT,
     created TEXT DEFAULT CURRENT_TIMESTAMP,
     updated TEXT DEFAULT CURRENT_TIMESTAMP
 );

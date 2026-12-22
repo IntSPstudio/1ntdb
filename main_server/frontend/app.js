@@ -2,6 +2,7 @@ const state = {
   view: "dashboard",
   activeSection: "home",
   products: [],
+  savedViews: [],
   productCategories: [],
   stockLocations: [],
   stock: [],
@@ -17,7 +18,7 @@ const state = {
   username: "",
   profile: null,
   accessToken: localStorage.getItem("1ntdb-access-token") || sessionStorage.getItem("1ntdb-access-token") || "",
-  preferences: { theme: "light", timtra_logged_in: 0, time_zone: "UTC" },
+  preferences: { theme: "light", time_zone: "UTC" },
   productsSettings: false,
   scannedProduct: null,
   productEditorOpen: false,
@@ -26,14 +27,8 @@ const state = {
   selectedVehicleId: null,
   fleetMode: "home",
   productsMode: "overview",
-  timtraLoggedIn: false,
-  timtraLogsOpen: false,
-  timtraEntries: JSON.parse(localStorage.getItem("1ntdb-timtra-log") || "[]"),
-  timerStarted: localStorage.getItem("1ntdb-timer-started"),
   lookupQuery: "",
   prvexQuery: "",
-  portalInventoryAddress: "",
-  portalInventoryGrouping: "shelf",
   prvexAddress: localStorage.getItem("1ntdb-prvex-address") || "",
   prvexGrouping: localStorage.getItem("1ntdb-prvex-grouping") || "shelf",
   selectedPrvexProductId: null,
@@ -47,6 +42,7 @@ const state = {
   splitView: false,
   secondaryWorkspaceId: "",
   menuGroup: "",
+  financeMode: "",
   registryMode: "addresses",
   registryReturnMode: "",
   notebookMode: "books",
@@ -54,12 +50,14 @@ const state = {
 };
 
 const views = {
+  map: { code: "9030-1008", title: "Map", menu: [], actions: [] },
   dashboard: {
     code: "HOME",
     title: "Home",
     menu: ["Link", "Time tracking", "Calendar"],
     actions: [],
   },
+  calendar: { code: "CAL", get title() { return settingsText("Calendar", "Kalenteri"); }, menu: [], actions: [] },
   data: { code: "DATA", title: "Data", menu: [], actions: [] },
   products: {
     code: "PDB",
@@ -81,25 +79,27 @@ const views = {
     actions: [],
   },
   registry: { code: "SYS", title: "Registry", menu: [], actions: [] },
+  plugins: { code: "ADD", title: "Add-ons", menu: [], actions: [] },
   notebook: { code: "DOC", title: "Notebook", menu: [], actions: [] },
   search: { code: "SRCH", title: "Search", menu: ["Main", "Scan"], actions: [] },
   logger: { code: "LOG", title: "Logger", menu: ["Main", "Task", "List", "Note"], actions: [] },
-  timtra: { code: "TMS", title: "Time tracking", menu: ["Log in", "Start", "Event", "Log out", "Stop", "Ready", "Shift", "State"], actions: [] },
+  timtra: { code: "TMS", title: "Time tracking", menu: ["Log in", "Start", "Event", "Log out", "Stop", "Ready", "Project", "State"], actions: [] },
+  files: { code: "FILES", title: "File bank", menu: [], actions: [] },
   finance: { code: "FICO", title: "Finance", menu: [], actions: [] },
 };
 
 const notebookBooksPath = "/api/docart/books";
 const registryTypesPath = "/api/settings/registry-types";
 const taskGroupsPath = "/api/tasks/groups";
-const viewSections = { dashboard: "home", data: "data", products: "pdb", prvex: "pocket", fleet: "fleet", timtra: "home", logger: "work", notebook: "work", search: "search", settings: "settings", registry: "settings", finance: "finance" };
+const viewSections = { calendar: "work", map: "search", files: "work", dashboard: "home", data: "data", products: "pdb", prvex: "pocket", fleet: "fleet", timtra: "home", logger: "work", notebook: "work", search: "search", settings: "settings", registry: "settings", finance: "finance" };
 const contextItems = {
   home: [["Home", "dashboard"], ["Timtra", "timtra"]],
-  work: [["Logger", "logger"], ["Tasks", "logger", "task"], ["Notebook", "notebook", "books"], ["Projects", null, "planned"], ["Calendar", null, "planned"]],
+  work: [["Logger", "logger"], ["Tasks", "logger", "task"], ["Notebook", "notebook", "books"], ["File bank", "files"], ["Projects", "menu", "Projects"], ["Calendar", "calendar", "", "Kalenteri"]],
   data: [],
   pdb: [["PDB menu", "products", "overview"], ["Inventory", "products", "inventory"]],
   fleet: [["Fleet menu", "fleet", "home"], ["Database", "fleet", "database"], ["VIN", "fleet", "vin"], ["Refuelings", "fleet", "fuel-log"], ["Fuel prices", "fleet", "fuel-prices"]],
-  finance: [["Transactions", null, "planned"], ["Receipt bank", null, "planned"], ["Budgets", null, "planned"], ["Orders", null, "planned"]],
-  search: [["Lookup", "search"], ["Advanced search", null, "planned"], ["Scan", null, "planned"]],
+  finance: [["Add expense", "finance", "expense"], ["Orders", "finance", "orders"], ["New order", "finance", "new-order"], ["Pending confirmation", "finance", "pending"], ["Transactions", "finance"], ["Receipt bank", "finance", "receipts"], ["Budgets", null, "planned"]],
+  search: [["Lookup", "search"], ["Advanced search", null, "planned"], ["Scan", "search", "scan"]],
   settings: [],
 };
 
@@ -108,7 +108,7 @@ function settingsText(english, finnish) {
 }
 
 function directoryLabel(group) {
-  const finnish = { Main: "Etusivu", Fleet: "Ajoneuvot", Workspace: "Työtila", Projects: "Projektit", Finance: "Talous", Search: "Haku", Settings: "Asetukset" };
+  const finnish = { Calendar: "Kalenteri", Main: "Etusivu", Fleet: "Ajoneuvot", Workspace: "Työtila", Projects: "Projektit", Finance: "Talous", Search: "Haku", Settings: "Asetukset" };
   return settingsText(group, finnish[group] || group);
 }
 
@@ -128,9 +128,13 @@ function registryTitle(mode) {
     contacts: settingsText("Contacts", "Kontaktit"),
     "registry-types": settingsText("Types", "Tyypit"),
     "stock-locations": settingsText("Stock locations", "Varastopaikat"),
+    "finance-accounts": settingsText("Bank accounts and cash", "Pankkitilit ja käteinen"),
+    "payment-cards": settingsText("Payment cards", "Maksukortit"),
     "main-classifications": settingsText("Main classifications", "Pääluokittelut"),
     "product-subcategories": settingsText("Product subcategories", "Tuotteiden alaluokat"),
     "product-categories": settingsText("Product classifications", "Tuoteluokittelut"),
+    "project-groups": settingsText("Project groups", "Projektiryhmät"),
+    "project-classes": settingsText("Project classes", "Projektiluokat"),
     "task-groups": settingsText("Task Groups", "Tehtäväryhmät"),
     "note-books": settingsText("Manage Books", "Hallitse kirjoja"),
   };
@@ -162,7 +166,7 @@ const directoryGroups = [
   ["Fleet", contextItems.fleet],
   ["Workspace", contextItems.work],
   ["PDB", contextItems.pdb],
-  ["Projects", [["Add-ons", null, "planned"], ["Projects", null, "planned"]]],
+  ["Projects", [["Project management", "menu", "Projects"], ["Add-ons", "menu", "Projects"], ["Timtra", "timtra"]]],
   ["Finance", contextItems.finance],
   ["Search", contextItems.search],
   ["Settings", contextItems.settings],
@@ -171,7 +175,8 @@ const directoryGroups = [
 
 const settingsSections = [
   ["registry", "Registry", "Rekisterit"], ["preferences", "Preferences", "Käyttöliittymä"],
-  ["user", "User", "Käyttäjä"], ["database", "Database", "Tietokanta"], ["system", "System", "Järjestelmä"]
+  ["user", "User", "Käyttäjä"], ["database", "Database", "Tietokanta"], ["system", "System", "Järjestelmä"],
+  ["addons", "Add-ons", "Lisäosat"]
 ];
 const fleetActions = [
   ["open-vehicle", "Open vehicle", "Avaa ajoneuvo"],
@@ -213,8 +218,8 @@ async function api(path, options = {}) {
   const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
   if (state.accessToken) headers.Authorization = `Bearer ${state.accessToken}`;
   const response = await fetch(path, {
-    headers,
     ...options,
+    headers,
   });
   if (!response.ok) {
     const body = await response.text();
@@ -228,14 +233,27 @@ async function api(path, options = {}) {
 }
 
 async function loadAll() {
+  if (standaloneOsitium) {
+    const token = state.accessToken;
+    const preferences = await api("/api/auth/preferences").catch(() => ({}));
+    if (token !== state.accessToken) return;
+    state.preferences = preferences;
+    applyInterfacePreferences();
+    const tab = state.openWorkspaces[0];
+    tab.view = state.view = "notebook";
+    tab.notebook = mountOsitium(document.querySelector("#ositium"), {
+      api, path: notebookBooksPath, t: settingsText, renderSheet: renderNotebookSheet,
+    });
+    return;
+  }
   if (state.standaloneTimtra) {
     state.preferences = await api("/api/auth/preferences");
-    state.timtraLoggedIn = Boolean(state.preferences.timtra_logged_in);
     applyInterfacePreferences();
     render();
     return;
   }
-  const [products, vehicles, settings, vins, stock, prices, locations, units, preferences, fuelRecords, categories, stockLocations, fleetLookups, prefixes, catalogOptions] = await Promise.all([
+  const session = state.accessToken;
+  const [products, vehicles, settings, vins, stock, prices, locations, units, preferences, fuelRecords, categories, stockLocations, fleetLookups, prefixes, catalogOptions, savedViews] = await Promise.all([
     api("/api/products"),
     api("/api/fleet/vehicles"),
     api("/api/settings"),
@@ -251,7 +269,17 @@ async function loadAll() {
     api("/api/fleet/lookups"),
     api("/api/settings/system-prefixes"),
     api("/api/products/catalog/options"),
+    api("/api/saved-views").catch(error => {
+      if (error.status === 401 || error.status === 403) throw error;
+      return null;
+    }),
   ]);
+  if (state.accessToken !== session) return;
+  state.favoritesUnavailable = savedViews === null;
+  state.savedViews = savedViews || [];
+  for (const tab of state.openWorkspaces) {
+    if (tab.content?.querySelector("[data-favorite-menu], .product-list")) tab.content = null;
+  }
   state.catalogOptions = catalogOptions;
   state.products = products;
   state.entityPrefixes = new Map(prefixes.map(row => [row.entity_name, row.prefix]));
@@ -265,14 +293,13 @@ async function loadAll() {
   state.vins = vins;
   state.stock = stock; state.prices = prices;
   for (const tab of state.openWorkspaces) {
-    if (["products", "prvex"].includes(tab.view) && ["inventory", "storage-list"].includes(tab.mode)) tab.content = null;
+    if (["products", "prvex"].includes(tab.view) && ["inventory", "storage-list", "price-history"].includes(tab.mode)) tab.content = null;
   }
   state.locations = locations;
   state.units = units;
   state.fuelRecords = fuelRecords;
   state.preferences = preferences;
   applyInterfacePreferences();
-  state.timtraLoggedIn = Boolean(preferences.timtra_logged_in);
   if (backendPill) backendPill.textContent = settings.db_backend;
   render();
 }
@@ -280,7 +307,6 @@ async function loadAll() {
 function applyInterfacePreferences() {
   document.querySelector("#current-date").textContent = homeDateLabel();
   document.documentElement.dataset.theme = state.preferences.theme || "light";
-  document.documentElement.style.setProperty("--app-scale", (state.preferences.ui_scale || 100) / 100);
 }
 
 const workspaceSnapshotKeys = ["scannedProduct", "productsMode", "fleetMode", "loggerMode", "productsSettings", "productEditorOpen", "editingVehicleId", "editingProductId", "editingVin", "selectedProductId", "selectedPdbRecordId", "selectedStockId", "selectedVehicleId", "prvexQuery", "selectedPrvexProductId", "registryReturnMode"];
@@ -291,6 +317,11 @@ function rememberActiveWorkspace() {
   tab.view = state.view;
   tab.mode = workspaceModeFor(state.view);
   tab.snapshot = Object.fromEntries(workspaceSnapshotKeys.map(key => [key, state[key]]));
+  if (state.view === "map") {
+    stopPortalMap();
+    tab.content = null;
+    return;
+  }
   if (contentGrid.childNodes.length) {
     tab.content = document.createDocumentFragment();
     while (contentGrid.firstChild) tab.content.append(contentGrid.firstChild);
@@ -299,6 +330,7 @@ function rememberActiveWorkspace() {
 
 function restoreWorkspace(tab) {
   state.view = tab.view;
+  if (tab.view === "finance") state.financeMode = tab.mode || "";
   state.activeSection = viewSections[tab.view] || "home";
   if (tab.snapshot) Object.assign(state, tab.snapshot);
   if (tab.view === "settings") state.settingsMode = tab.mode || "";
@@ -306,6 +338,7 @@ function restoreWorkspace(tab) {
     if (tab.view === "registry") state.registryMode = tab.mode;
     if (tab.view === "notebook") state.notebookMode = tab.mode;
     if (tab.view === "menu") state.menuGroup = tab.mode;
+    if (tab.view === "plugins") state.pluginId = tab.mode;
     if (tab.view === "fleet") state.fleetMode = tab.mode;
     if (["products", "prvex"].includes(tab.view)) state.productsMode = tab.mode;
     if (tab.view === "logger") state.loggerMode = tab.mode;
@@ -313,8 +346,10 @@ function restoreWorkspace(tab) {
 }
 
 function workspaceModeFor(view) {
+  if (view === "finance") return state.financeMode;
   if (view === "settings") return state.settingsMode || "";
   if (view === "menu") return state.menuGroup;
+  if (view === "plugins") return state.pluginId;
   if (view === "registry") return state.registryMode;
   if (view === "notebook") return state.notebookMode;
   if (view === "fleet") return state.fleetMode;
@@ -336,6 +371,7 @@ function activateWorkspace(id) {
 }
 
 function closeWorkspace(id, returnId) {
+  if (!releaseNotebooks(state.openWorkspaces.filter(tab => tab.id === id))) return;
   if (state.secondaryWorkspaceId === id) state.secondaryWorkspaceId = "";
   if (id === state.activeWorkspaceId) rememberActiveWorkspace();
   state.openWorkspaces = state.openWorkspaces.filter(tab => tab.id !== id);
@@ -352,7 +388,7 @@ function closeWorkspace(id, returnId) {
 function workspaceBack(view, mode) {
   const active = state.openWorkspaces.find(tab => tab.id === state.activeWorkspaceId);
   const origin = active?.backOrigin;
-  if (active && !window.matchMedia("(max-width: 720px)").matches) {
+  if (active && !browserDisplay.isMobile()) {
     closeWorkspace(active.id, origin?.id);
     return;
   }
@@ -361,16 +397,26 @@ function workspaceBack(view, mode) {
 }
 
 function switchView(view, mode, options = {}) {
+  if (view === "search" && mode === "scan") {
+    if (state.view !== "search") switchView("search");
+    if (state.view === "search") openScanner("portal", runPortalSearch);
+    return;
+  }
+  if (view === "notebook" && browserDisplay.isMobile()) {
+    window.location.assign(ositiumUrl(mode));
+    return;
+  }
   const source = state.openWorkspaces.find(tab => tab.id === state.activeWorkspaceId);
   const stockDetail = options.stockId != null;
   const tracksOrigin = stockDetail || (view === "fleet" && mode === "vehicle-detail") || view === "registry" || (view === "settings" && mode);
   const origin = tracksOrigin && source && (stockDetail || view !== state.view || mode !== workspaceModeFor(view))
     ? { id: source.id, view: state.view, mode: workspaceModeFor(state.view), parent: source.backOrigin }
     : undefined;
-  const reuseWorkspace = !stockDetail && (options.addTab === false || window.matchMedia("(max-width: 720px)").matches);
+  const reuseWorkspace = !stockDetail && (options.addTab === false || browserDisplay.isMobile());
   if (reuseWorkspace) {
     const active = state.openWorkspaces.find(tab => tab.id === state.activeWorkspaceId);
     if (active) {
+      if (!releaseNotebooks([active])) return;
       active.content = null;
       if (view !== "logger" || mode !== "task") delete active.completedInTaskWindow;
     }
@@ -380,12 +426,14 @@ function switchView(view, mode, options = {}) {
   if (["products", "prvex"].includes(view) && mode === "new") { state.editingProductId = null; state.productEditorOpen = true; state.productsSettings = false; }
   if (view === "settings") state.settingsMode = mode || "";
   if (view === "menu") state.menuGroup = mode || "";
+  if (view === "plugins") state.pluginId = mode;
+  if (view === "finance") state.financeMode = mode || "";
   if (view === "registry") {
     state.registryMode = mode;
     state.registryReturnMode = options.registryReturnMode || "";
   }
   if (view === "notebook") state.notebookMode = mode || "books";
-  if (["products", "prvex"].includes(view) && ["overview", "inventory", "catalog", "stock-new", "weight-update", "prices", "settings", "storage-list", "manage"].includes(mode)) { state.productsMode = mode; state.selectedPdbRecordId = null; state.productsSettings = false; state.productEditorOpen = false; }
+  if (["products", "prvex"].includes(view) && ["overview", "inventory", "catalog", "stock-new", "weight-update", "prices", "price-history", "settings", "storage-list", "manage"].includes(mode)) { state.productsMode = mode; state.selectedPdbRecordId = null; state.productsSettings = false; state.productEditorOpen = false; }
   if (view === "fleet" && ["home", "manage", "odometer-log", "database", "vehicle-detail", "vin", "vin-new", "new", "fuel", "fuel-log", "fuel-prices", "odometer"].includes(mode)) {
     state.fleetMode = mode;
     if (mode === "new") state.editingVehicleId = null;
@@ -404,7 +452,11 @@ function switchView(view, mode, options = {}) {
     }
   } else {
     const workspaceMode = workspaceModeFor(view);
-    const existing = state.openWorkspaces.find(tab => tab.view === view && tab.stockId === options.stockId && (tab.mode || "") === workspaceMode && (view !== "registry" || (tab.snapshot?.registryReturnMode || "") === state.registryReturnMode));
+    const existing = state.openWorkspaces.find(tab => tab.view === view && tab.stockId === options.stockId &&
+      (view !== "products" || !["catalog", "inventory"].includes(workspaceMode) || (tab.favoriteId === options.favorite?.id &&
+        !(options.favorite && tab.content?.querySelector("#product-form")))) &&
+      tab.searchRecordId === options.recordId && (tab.mode || "") === workspaceMode &&
+      (view !== "registry" || (tab.snapshot?.registryReturnMode || "") === state.registryReturnMode));
     if (existing) {
       state.activeWorkspaceId = existing.id;
       restoreWorkspace(existing);
@@ -417,6 +469,26 @@ function switchView(view, mode, options = {}) {
     }
   }
   const destination = state.openWorkspaces.find(tab => tab.id === state.activeWorkspaceId);
+  destination.searchRecordId = options.recordId;
+  if (reuseWorkspace) {
+    delete destination.favoriteId;
+    delete destination.catalogFilters;
+  }
+  if (options.favorite) {
+    destination.favoriteId = options.favorite.id;
+    destination.catalogFilters = options.favorite.filters;
+    destination.content = null;
+    state.selectedPdbRecordId = null;
+    state.productEditorOpen = state.productsSettings = false;
+  }
+  if (options.recordId != null) {
+    destination.content = null;
+    if (view === "products") {
+      state.selectedPdbRecordId = options.recordId;
+      state.productsSettings = state.productEditorOpen = false;
+    }
+    if (view === "registry") destination.openRegistryId = options.recordId;
+  }
   if (stockDetail) {
     destination.stockId = options.stockId;
     destination.content = null;
@@ -431,6 +503,10 @@ function switchView(view, mode, options = {}) {
 }
 
 function renderChrome() {
+  const ositium = document.querySelector("#open-ositium");
+  ositium.hidden = state.view !== "notebook" || !state.activeWorkspaceId;
+  ositium.href = ositiumUrl(state.notebookMode);
+  ositium.textContent = settingsText("Open Ositium in a separate tab ↗", "Avaa Ositium uuteen välilehteen ↗");
   const view = views[state.view] || views.dashboard;
   document.querySelector(".directory-heading strong").textContent = settingsText("Application menu", "Sovellusvalikko");
   document.querySelector("#directory-toggle").ariaLabel = settingsText("Open application menu", "Avaa sovellusvalikko");
@@ -440,9 +516,10 @@ function renderChrome() {
   directoryFilter.placeholder = settingsText("Filter menu…", "Suodata valikkoa…");
   directory.ariaLabel = settingsText("Application menu", "Sovellusvalikko");
   viewCode.textContent = state.view === "menu" ? state.menuGroup.toUpperCase() : view.code;
-  viewTitle.textContent = state.view === "menu" ? `${state.menuGroup} menu` : state.view === "prvex" ? ({ overview: "Prvex", catalog: "Product catalog", inventory: "Inventory & balances", "stock-new": "Add inventory item" }[state.productsMode] || "Prvex") : state.view === "settings" ? workspaceLabel("settings", state.settingsMode) : view.title;
+  viewTitle.textContent = state.view === "menu" ? `${state.menuGroup} menu` : state.view === "prvex" ? ({ overview: "Prvex", catalog: settingsText("Product catalog", "Tuotekatalogi"), inventory: settingsText("Inventory & balances", "Varasto ja saldot"), "stock-new": settingsText("Add inventory item", "Lisää varastotuote") }[state.productsMode] || "Prvex") : state.view === "settings" ? workspaceLabel("settings", state.settingsMode) : view.title;
   if (state.view === "registry") viewTitle.textContent = registryTitle(state.registryMode);
   if (state.view === "notebook") viewTitle.textContent = workspaceLabel("notebook");
+  if (state.view === "logger") viewTitle.textContent = workspaceLabel("logger", state.loggerMode);
   if (state.view === "fleet" && ["home", "manage", "odometer-log", "fuel-prices"].includes(state.fleetMode)) viewTitle.textContent = workspaceLabel("fleet", state.fleetMode);
 
   quickActions.innerHTML = "";
@@ -468,7 +545,7 @@ function renderChrome() {
   const hasMenu = isDashboard;
   const fullFleetView = state.view === "fleet" && ["database", "vehicle-detail", "vin", "fuel-log", "fuel-prices", "odometer-log"].includes(state.fleetMode);
   const pdbDetailOpen = state.view === "products" && ["inventory", "catalog"].includes(state.productsMode) && state.selectedPdbRecordId !== null;
-  const fullProductView = ["products", "prvex"].includes(state.view) && ["inventory", "catalog"].includes(state.productsMode) && !pdbDetailOpen && !state.productEditorOpen;
+  const fullProductView = ["products", "prvex"].includes(state.view) && ["inventory", "catalog", "price-history"].includes(state.productsMode) && !pdbDetailOpen && !state.productEditorOpen;
   const fullTableView = fullFleetView || fullProductView;
   const formFocus = pdbDetailOpen || (["products", "prvex"].includes(state.view) && (state.productEditorOpen || ["stock-new", "weight-update", "prices"].includes(state.productsMode))) || (state.view === "fleet" && ["new", "vin-new", "vin-edit", "odometer", "fuel", "database", "vin"].includes(state.fleetMode));
   favoritesPanel.hidden = !isDashboard && !hasFavorites;
@@ -487,7 +564,7 @@ function renderChrome() {
   document.body.classList.toggle("timtra-standalone", state.standaloneTimtra);
   document.querySelector("#global-search-input").placeholder = state.view === "prvex"
     ? settingsText("Search by name, EAN/UPC, or 1NT-ID…", "Hae nimellä, EAN/UPC-koodilla tai 1NT-ID:llä…")
-    : settingsText("Search by 1NT-ID or legacy ID…", "Hae 1NT-ID:llä tai vanhalla tunnuksella…");
+    : settingsText("Search by name, text or 1NT-ID…", "Hae nimellä, tekstillä tai 1NT-ID:llä…");
   document.querySelector('label[for="command-input"]').textContent = settingsText("Command line", "Komentorivi");
   document.querySelector("#command-input").placeholder = settingsText("Command line unavailable", "Komentorivi pois käytöstä");
   workspace.classList.toggle("form-focus", formFocus);
@@ -513,7 +590,7 @@ function renderChrome() {
   menuItems.forEach((item, index) => {
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = item === "Link" ? "1NT-Link" : item;
+    button.textContent = item === "Link" ? "1NT-Link" : directoryLabel(item);
     button.addEventListener("click", () => {
       handleMenuAction(item);
       closeMobileMenu();
@@ -528,11 +605,12 @@ function renderChrome() {
   renderDirectory();
   const contextNav = document.querySelector("#context-nav");
   contextNav.innerHTML = (contextItems[state.activeSection] || []).map(([label, target, mode]) => {
-    let active = target === state.view;
+    if (target === "calendar") label = views.calendar.title;
+    let active = target === state.view && mode !== "scan";
     if (target === "logger") active = active && (mode ? mode === state.loggerMode : state.loggerMode === "main");
     if (target === "fleet") active = active && (!mode || mode === state.fleetMode);
     if (target === "products") active = active && (mode === state.productsMode || (!mode && state.productsMode === "overview"));
-    if (target === "finance") active = active && label === "FiCo overview";
+    if (target === "finance") active = active && (mode || "") === state.financeMode;
     const planned = mode === "planned";
     return `<button type="button" class="context-tab${active ? " active" : ""}${planned ? " context-planned" : ""}" ${target ? `data-context-view="${target}"` : ""} ${mode && !planned ? `data-context-mode="${mode}"` : ""} ${planned ? "data-context-planned" : ""}>${escapeHtml(label)}${planned ? `<small>Later</small>` : ""}</button>`;
   }).join("");
@@ -551,6 +629,7 @@ function renderChrome() {
     closeWorkspace(id);
   }));
   workspaceTabs.querySelector("[data-close-all]").addEventListener("click", () => {
+    if (!releaseNotebooks(state.openWorkspaces)) return;
     if (state.activeWorkspaceId) rememberActiveWorkspace();
     state.openWorkspaces = [];
     state.activeWorkspaceId = "";
@@ -593,23 +672,90 @@ function renderChrome() {
   const mobileContextHeading = document.querySelector("#mobile-context-heading");
   mobileContextHeading.textContent = `${view.title} section`;
   mobileContextMenu.innerHTML = (contextItems[state.activeSection] || []).map(([label, target, mode]) => {
-    const active = target === state.view && ((target === "fleet" && (!mode || mode === state.fleetMode)) || (target === "products" && mode === state.productsMode) || (target === "logger" && (mode ? mode === state.loggerMode : state.loggerMode === "main")) || target === "finance" || target === "notebook");
+    if (target === "calendar") label = views.calendar.title;
+    const active = target === state.view && (target === "calendar" || (target === "fleet" && (!mode || mode === state.fleetMode)) || (target === "products" && mode === state.productsMode) || (target === "logger" && (mode ? mode === state.loggerMode : state.loggerMode === "main")) || (target === "finance" && (mode || "") === state.financeMode) || target === "notebook");
     return `<button type="button" class="${active ? "active" : ""}" ${target ? `data-mobile-view="${target}"` : ""} ${mode && mode !== "planned" ? `data-mobile-mode="${mode}"` : ""} ${mode === "planned" ? "data-mobile-planned" : ""}>${escapeHtml(label)}</button>`;
   }).join("");
   mobileContextMenu.querySelectorAll("[data-mobile-view]").forEach(button => button.addEventListener("click", () => { switchView(button.dataset.mobileView, button.dataset.mobileMode); closeMobileMenu(); }));
   mobileContextMenu.querySelectorAll("[data-mobile-planned]").forEach(button => button.addEventListener("click", () => showNotice(`${button.textContent} is planned for a later release.`)));
-  const pageLabels = { dashboard: "Home", data: "Data", products: "PDB", fleet: "Fleet", settings: "Settings", registry: registryTitle(state.registryMode), notebook: workspaceLabel("notebook"), search: "Search", logger: state.loggerMode === "task" ? "Tasks" : "Logger", timtra: "Timtra", finance: "FiCo" };
+  const pageLabels = { calendar: views.calendar.title, dashboard: "Home", data: "Data", products: "PDB", fleet: "Fleet", settings: "Settings", registry: registryTitle(state.registryMode), notebook: workspaceLabel("notebook"), search: "Search", logger: workspaceLabel("logger", state.loggerMode), timtra: "Timtra", finance: "FiCo" };
   mobilePageTitle.textContent = state.view === "settings" ? directoryLabel("Settings") : pageLabels[state.view] || "Index";
   if (state.view === "registry") mobilePageTitle.textContent = registryTitle(state.registryMode);
   mobileIndexDate.textContent = state.view === "dashboard" ? homeDateLabel() : "";
 }
 
-function homeDateLabel(date = new Date()) {
-  const thursday = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+function isoWeek(date) {
+  const thursday = new Date(date);
   thursday.setUTCDate(thursday.getUTCDate() + 4 - (thursday.getUTCDay() || 7));
-  const jan1 = new Date(Date.UTC(thursday.getUTCFullYear(), 0, 1));
-  const week = Math.ceil((((thursday - jan1) / 86400000) + 1) / 7);
-  return `${displayWallTime(wallTime(date, dateTimeFormat("local")).slice(0,10))} (VK ${week})`;
+  const jan1 = Date.UTC(thursday.getUTCFullYear(), 0, 1);
+  return Math.ceil(((thursday - jan1) / 86400000 + 1) / 7);
+}
+
+// Use local calendar dates like Home, with UTC midnight for DST-safe arithmetic.
+function calendarDate(date = new Date()) {
+  return new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+}
+
+function homeDateLabel(date = new Date()) {
+  return `${displayWallTime(wallTime(date, dateTimeFormat("local")).slice(0,10))} (VK ${isoWeek(calendarDate(date))})`;
+}
+
+function calendarWeeks(year, month) {
+  const first = new Date(Date.UTC(year, month, 1));
+  const offset = (first.getUTCDay() + 6) % 7;
+  const length = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return Array.from({ length: Math.ceil((offset + length) / 7) }, (_, row) =>
+    Array.from({ length: 7 }, (_, column) => new Date(Date.UTC(year, month, 1 - offset + row * 7 + column))));
+}
+
+function renderCalendar() {
+  const t = settingsText;
+  const locale = t("en-GB", "fi-FI");
+  const monthLabel = new Intl.DateTimeFormat(locale, { month: "long", year: "numeric", timeZone: "UTC" });
+  const dateLabel = new Intl.DateTimeFormat(locale, { dateStyle: "full", timeZone: "UTC" });
+  const days = t(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], ["Ma", "Ti", "Ke", "To", "Pe", "La", "Su"]);
+  contentGrid.innerHTML = `<section class="month-calendar" lang="${locale}">
+    <div class="month-toolbar">
+      <button type="button" data-month="today">${t("Today", "Tänään")}</button>
+      <button type="button" data-month="-1" aria-label="${t("Previous month", "Edellinen kuukausi")}">‹</button>
+      <button type="button" data-month="1" aria-label="${t("Next month", "Seuraava kuukausi")}">›</button>
+      <h2 aria-live="polite"></h2>
+    </div>
+    <table>
+      <colgroup><col class="month-week"><col span="7"></colgroup>
+      <thead><tr><th scope="col" aria-label="${t("Week", "Viikko")}">${t("Wk", "Vk")}</th>
+        ${days.map(day => `<th scope="col">${day}</th>`).join("")}</tr></thead>
+      <tbody></tbody>
+    </table>
+  </section>`;
+  const panel = contentGrid.querySelector(".month-calendar");
+  const table = panel.querySelector("table");
+  let month = calendarDate();
+  month.setUTCDate(1);
+  function draw() {
+    const today = calendarDate();
+    const label = monthLabel.format(month);
+    panel.querySelector("h2").textContent = label;
+    table.setAttribute("aria-label", label);
+    const weeks = calendarWeeks(month.getUTCFullYear(), month.getUTCMonth());
+    panel.querySelector("tbody").innerHTML = weeks.map(week => `<tr>
+      <th scope="row">${isoWeek(week[0])}</th>
+      ${week.map(day => `<td class="${day.getUTCMonth() === month.getUTCMonth() ? "" : "outside-month"}">
+        <time datetime="${day.toISOString().slice(0, 10)}" aria-label="${dateLabel.format(day)}"${+day === +today ? ' aria-current="date"' : ""}>${day.getUTCDate()}</time>
+      </td>`).join("")}</tr>`).join("");
+  }
+  panel.querySelectorAll("[data-month]").forEach(button => {
+    button.onclick = () => {
+      if (button.dataset.month === "today") {
+        month = calendarDate();
+        month.setUTCDate(1);
+      } else {
+        month.setUTCMonth(month.getUTCMonth() + Number(button.dataset.month));
+      }
+      draw();
+    };
+  });
+  draw();
 }
 
 function renderDirectory() {
@@ -625,7 +771,10 @@ function renderDirectory() {
           [settingsText("Open product", "Avaa tuote"), "products", "open-stock", "open product avaa tuote"],
           [settingsText("Update product price", "Päivitä tuotteen hinta"), "products", "prices", "price hinta"],
           [settingsText("Inventory", "Inventaario"), "products", "inventory", "inventory inventaario varasto"],
-        ] : defaults;
+        ] : group === "Finance"
+          ? ["Add expense", "Pending confirmation", "New order", "Receipt bank"]
+              .map(title => defaults.find(([name]) => name === title)).filter(Boolean)
+          : defaults;
     const groupMatch = matches(group + " " + label);
     const children = entries.filter(([name,,, keywords]) => groupMatch || matches(name + " " + (keywords || "")));
     if (!groupMatch && !children.length) continue;
@@ -655,7 +804,7 @@ function renderDirectory() {
     for (const [name,view,mode] of children) {
       const button = document.createElement("button");
       button.type = "button";
-      button.textContent = name;
+      button.textContent = view === "calendar" ? views.calendar.title : name;
       button.disabled = !view || mode === "planned";
       button.onclick = () => {
         closeDirectory();
@@ -710,7 +859,7 @@ function handleMenuAction(item) {
   if (state.view === "dashboard") {
     if (item === "Link") switchView("search");
     else if (item === "Time tracking") switchView("timtra");
-    else showNotice("Calendar is planned for a later version.");
+    else if (item === "Calendar") switchView("calendar");
   } else if (state.view === "products") {
     if (item === "Add to inventory") { state.productsMode="stock-new"; render(); }
     else if (item === "Price history") { state.productsMode="prices"; render(); }
@@ -735,15 +884,13 @@ function handleMenuAction(item) {
     else if (item === "Back to VINs") { state.fleetMode = "vin"; render(); }
     else if (item === "Back") { state.fleetMode = "home"; render(); }
   } else if (state.view === "timtra") {
-    if (item === "Start" || item === "Log in") startTimer("Work session");
-    else if (item === "Stop" || item === "Log out") stopTimer();
-    else showNotice(`${item} action selected.`);
+    contentGrid.querySelector(`[data-timtra="${item}"]`)?.click();
   } else if (state.view === "logger") {
     if (item === "Main") { state.loggerMode = "main"; renderLogger("main"); }
     else if (item === "Task" || item === "List") { state.loggerMode = item.toLowerCase(); renderLogger(item.toLowerCase()); }
     else showNotice("Note entry is not available in this version.");
   } else if (state.view === "search") {
-    if (item === "Scan") showNotice("Code scanning is planned for a later version.");
+    if (item === "Scan") switchView("search", "scan");
     else document.querySelector("#search-value")?.focus();
   }
 }
@@ -753,7 +900,10 @@ function renderDashboard() {
     <div class="home-dashboard">
       <section class="home-card home-summary">
         <p class="eyebrow">PERSONAL WORKSPACE</p>
-        <h2>Home</h2>
+        <div class="home-todo-heading">
+          <h2>Home</h2>
+          <button type="button" class="home-text-link" data-home-calendar>${settingsText("Open calendar", "Avaa kalenteri")} →</button>
+        </div>
         <p>Welcome to your 1ntdb workspace. Open an area from the application menu.</p>
       </section>
       <section class="home-card home-todo">
@@ -765,32 +915,9 @@ function renderDashboard() {
       </section>
     </div>
   `;
+  contentGrid.querySelector('[data-home-calendar]').onclick = () => switchView("calendar");
   contentGrid.querySelector('[data-home-tasks]').addEventListener('click', () => switchView('logger', 'task'));
 }
-function startTimer(task) {
-  if (!state.username) return;
-  state.timerStarted = new Date().toISOString();
-  localStorage.setItem("1ntdb-timer-started", state.timerStarted);
-  localStorage.setItem("1ntdb-timer-task", task);
-  render();
-  showNotice(`Timer started: ${task}`, "success");
-}
-
-function stopTimer() {
-  if (!state.timerStarted) {
-    showNotice("No timer is running.");
-    renderTimtra();
-    return;
-  }
-  const started = new Date(state.timerStarted), ended = new Date();
-  const task = localStorage.getItem("1ntdb-timer-task") || "Work session";
-  const entries = JSON.parse(localStorage.getItem("1ntdb-time-entries") || "[]");
-  entries.unshift({ task, started: started.toISOString(), ended: ended.toISOString(), seconds: Math.round((ended-started)/1000) });
-  localStorage.setItem("1ntdb-time-entries", JSON.stringify(entries.slice(0, 100)));
-  localStorage.removeItem("1ntdb-timer-started"); localStorage.removeItem("1ntdb-timer-task");
-  state.timerStarted = null; render(); showNotice(`Saved ${task}: ${Math.round((ended-started)/60000)} min.`, "success");
-}
-
 function displayWallTime(value) {
   const match = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?$/.exec(value);
   if (!match) return value ?? "";
@@ -850,55 +977,9 @@ function fuelRecordTime(value, formatter) {
   return displayWallTime(fuelWallTime(value, formatter));
 }
 
-function renderTimtra() {
-  const entries = JSON.parse(localStorage.getItem("1ntdb-time-entries") || "[]");
-  contentGrid.innerHTML = `<section class="panel timtra-panel"><div class="timtra-grid">
-    ${["Log in", "Start", "Event", "Log out", "Stop", "Ready", "Shift", "State", "Log"].map((label) => {
-      const isCurrent = (label === "Log in" && state.timtraLoggedIn) || (label === "Log out" && !state.timtraLoggedIn);
-      return `<button type="button" class="${isCurrent ? "timtra-current" : ""}" data-timtra="${escapeHtml(label)}"${label === "Log" ? ` aria-controls="timtra-log-panel" aria-expanded="${state.timtraLogsOpen}"` : ""}>${escapeHtml(label)}</button>`;
-    }).join("")}
-  </div><div class="timtra-meta"><p class="timtra-clock" id="timtra-clock">${timtraClockText()}</p>
-  ${state.standaloneTimtra ? "" : `<a class="standalone-open-link" href="/timtra" target="_blank" rel="noopener">${settingsText("Open Timtra in a separate tab ↗", "Avaa Timtra uuteen välilehteen ↗")}</a>`}</div>
-  <section id="timtra-log-panel" class="timtra-log-panel" ${state.timtraLogsOpen ? "" : "hidden"}><h3>Time log</h3><table class="data-table"><thead><tr><th>Task</th><th>Started</th><th>Duration</th></tr></thead><tbody>${entries.map((entry) => `<tr><td>${escapeHtml(entry.task)}</td><td>${displayTimeElement(entry.started)}</td><td>${Math.round(entry.seconds/60)} min</td></tr>`).join("") || `<tr><td colspan="3">No time entries yet.</td></tr>`}</tbody></table>
-  <h3>Log</h3><table class="data-table"><thead><tr><th>Time</th><th>Button</th><th>Text</th></tr></thead><tbody>${state.timtraEntries.map((entry) => `<tr><td>${displayTimeElement(entry.recorded_at || entry.time)}</td><td>${escapeHtml(entry.action)}</td><td>${escapeHtml(entry.text)}</td></tr>`).join("") || `<tr><td colspan="3">No events yet.</td></tr>`}</tbody></table></section></section>`;
-  contentGrid.querySelectorAll("[data-timtra]").forEach((button) => button.addEventListener("click", async () => {
-    const action = button.dataset.timtra;
-    if (action === "Log") {
-      state.timtraLogsOpen = !state.timtraLogsOpen;
-      contentGrid.querySelector("#timtra-log-panel").hidden = !state.timtraLogsOpen;
-      button.setAttribute("aria-expanded", String(state.timtraLogsOpen));
-      return;
-    }
-    if (action === "Log in" || action === "Log out") {
-      if (!window.confirm(`${action} of the time tracking session?`)) return;
-      state.timtraLoggedIn = action === "Log in";
-      try { state.preferences=await api("/api/auth/preferences",{method:"PUT",body:JSON.stringify({timtra_logged_in:state.timtraLoggedIn})}); }
-      catch(error){showNotice(error.message,"error");return;}
-      recordTimtra(action, action === "Log in" ? "Session started" : "Session ended");
-      renderTimtra();
-      return;
-    }
-    const text = window.prompt(`${action}: enter a short note`);
-    if (text === null || !text.trim()) return;
-    recordTimtra(action, text.trim());
-    if (action === "Start") startTimer(text.trim());
-    else if (action === "Stop") stopTimer();
-    else renderTimtra();
-  }));
-}
-
-function timtraClockText() {
-  const current = trackedTime(Date.now());
-  return `${current}${state.timerStarted ? ` · Running ${escapeHtml(localStorage.getItem("1ntdb-timer-task") || "Work session")}` : ""}`;
-}
-
-function recordTimtra(action, text) {
-  state.timtraEntries.unshift({ recorded_at: new Date().toISOString(), action, text });
-  state.timtraEntries = state.timtraEntries.slice(0, 300);
-  localStorage.setItem("1ntdb-timtra-log", JSON.stringify(state.timtraEntries));
-}
-
 function barcodeQuery(value) {
+  const isbn = value.replace(/[-\s]/g, "").toUpperCase();
+  if (!/^\d{4}-\d+$/.test(value) && scannedIdentifierType(isbn).startsWith("isbn")) return isbn;
   const digits = value.replace(/\s/g, "");
   return /^\d+$/.test(digits) && [8, 12, 13, 14].includes(digits.length) ? digits : value;
 }
@@ -923,9 +1004,39 @@ function productSearchControl(field) {
   return `<div><label>${settingsText("Product", "Tuote")}<input type="search" autocomplete="off" placeholder="${settingsText("Name, barcode or 1NT-ID", "Nimi, viivakoodi tai 1NT-ID")}" required></label><input type="hidden" name="${field}"><div data-product-choices class="price-product-choices"></div></div>`;
 }
 
+function productPriceForm() {
+  const t = settingsText;
+  const now = wallTime(Date.now(), dateTimeFormat(state.preferences.time_zone)).slice(0, 16);
+  return `<section class="panel">
+    <h2>${t("Record a price", "Lisää hinta")}</h2>
+    <form id="price-form" class="editor-form">
+      <label>${t("Store location", "Kaupan sijainti")}
+        <select name="location_ref">
+          <option value="">${t("No location", "Ei sijaintia")}</option>
+          ${state.locations.map(location => `<option value="${location.id}">${escapeHtml(location.name)}${location.city ? ` · ${escapeHtml(location.city)}` : ""}</option>`).join("")}
+        </select>
+      </label>
+      <label>${t("Date and time", "Päivämäärä ja kellonaika")}
+        <input name="price_date" type="datetime-local" value="${now}" required>
+      </label>
+      ${productSearchControl("product_id")}
+      <div class="price-amount">
+        <label>${t("Price", "Hinta")}<input name="price" type="number" step="0.01" required></label>
+        <label>${t("Currency", "Valuutta")}<select name="currency" required>${currencyOptions()}</select></label>
+      </div>
+      <label>${t("Info", "Lisätiedot")}<input name="info"></label>
+      <label>${t("Unit price", "Vertailuhinta")}<output data-price-comparison>—</output></label>
+      <div class="form-actions">
+        <button type="submit">${t("Save price", "Tallenna hinta")}</button>
+        <button type="button" class="cancel-product-flow">${t("Back", "Takaisin")}</button>
+      </div>
+    </form>
+  </section>`;
+}
+
 function formatUnitPrice(value, currency, unit) {
   if (value == null) return "—";
-  return `${Number(value).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency === "EUR" ? "€" : currency}/${unit}`;
+  return `${Number(value).toLocaleString(settingsText("en-GB", "fi-FI"), { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false })} ${currency === "EUR" ? "€" : currency}/${unit}`;
 }
 
 function historicalUnitPrice(row) {
@@ -945,12 +1056,17 @@ function wireProductSearch(form, selectedId) {
       ? formatUnitPrice(price / amount, form.elements.currency.value, product.volume_l ? "l" : "kg") : "—";
   }
   function refreshPriceHint() {
-    const prices = state.prices.filter(row => String(row.product_id) === id.value);
-    const previous = prices.find(row => row.currency === form.elements.currency.value) || prices[0];
+    const { location_ref, currency, price } = form.elements;
+    // The price list is ordered by observation time, newest first.
+    const previous = id.value && location_ref.value && state.prices.find(row =>
+      String(row.product_id) === id.value && String(row.location_ref) === location_ref.value &&
+      row.currency === currency.value
+    );
+    price.placeholder = previous ? `${previous.price} ${previous.currency}` : "";
     refreshPriceComparison();
-    form.elements.price.placeholder = previous ? `${previous.price} ${previous.currency}` : "";
   }
   if (form.elements.price) {
+    form.elements.location_ref.addEventListener("change", refreshPriceHint);
     form.elements.currency.addEventListener("change", refreshPriceHint);
     form.elements.price.addEventListener("input", refreshPriceComparison);
   }
@@ -959,8 +1075,8 @@ function wireProductSearch(form, selectedId) {
     if (form.elements.class_prefix) setClassification(form, product);
     if (form.elements.quantity) {
       form.elements.manufacturer.value = product.default_manufacturer || "";
-      form.elements.made_in.value = product.made_in || "";
-      selectOrigins(form, product.extra_data?.raw_material_countries);
+      selectOrigins(form, product.extra_data?.raw_material_countries, product.made_in || "");
+      showWeightFields(form, product.weight_tracking);
       form.elements.quantity.value = product.qty_value ?? "";
       form.elements.quantity_unit.value = product.unit_symbol || "";
       form.elements.measured_weight.value = product.extra_data?.gross_weight ?? "";
@@ -977,14 +1093,18 @@ function wireProductSearch(form, selectedId) {
   if (current) select(current);
   search.oninput = () => {
     id.value = "";
+    if (form.elements.quantity) {
+      showWeightFields(form, false);
+      selectOrigins(form, [], "");
+    }
     if (form.elements.price) refreshPriceHint();
     search.setCustomValidity(settingsText("Choose a matching product.", "Valitse tuote hakutuloksista."));
-    const query = barcodeQuery(search.value.trim().toLocaleLowerCase());
+    const query = barcodeQuery(search.value.trim()).toLocaleLowerCase();
     choices.replaceChildren();
     if (!query) return;
-    const matches = state.products.filter(product => [product.name, product.brand, product.identifier, product.public_id]
+    const matches = state.products.filter(product => [product.name, product.brand, ...productCodes(product), product.public_id]
       .some(value => String(value || "").toLocaleLowerCase().includes(query)));
-    if (matches.length === 1 && [matches[0].identifier, matches[0].public_id].includes(query)) {
+    if (matches.length === 1 && [...productCodes(matches[0]), matches[0].public_id].some(value => value?.toLocaleLowerCase() === query.toLocaleLowerCase())) {
       select(matches[0]);
       return;
     }
@@ -1040,6 +1160,7 @@ const classificationNames = {
     cleaning_product: "Puhdistustuotteet",
     clothing_and_linen: "Vaatteet ja kodintekstiilit",
     food_and_drinks: "Ruoka ja juomat",
+    vehicle_and_equipment_parts: "Ajoneuvojen ja kaluston osat ja tarvikkeet",
     food_log: "Ruokapäiväkirja",
     pharmacy_product: "Apteekkituotteet",
     home_appliance: "Kodinkoneet",
@@ -1074,7 +1195,7 @@ function classificationControls(multiple = false) {
   const options = new Map((state.productClasses || []).filter(row => row.status_id !== 4).map(row =>
     [row.prefix, classLabel(row)]));
   for (const row of state.productCategories) if (row.public_prefix) options.set(row.public_prefix, localizedLabel(row));
-  return `<label>${settingsText("Main class (prefix)", "Pääluokka (prefix)")}<select name="class_prefix">
+  return `<label>${settingsText("Main class (prefix)", "Pääluokka (etuliite)")}<select name="class_prefix">
     <option value="">${settingsText("Catalog default", "Katalogin oletus")}</option>
     ${[...options].sort().map(([prefix, name]) => `<option value="${escapeHtml(prefix)}">${prefix} · ${escapeHtml(name)}</option>`).join("")}
     </select></label>${multiple ? catalogCategoryPicker() : `<label>${settingsText("Subcategory", "Alakategoria")}<input name="subcategory" maxlength="150" list="subcategory-choices"></label>
@@ -1114,7 +1235,7 @@ function defaultWeightUnit(product) {
 
 function parseWeight(text, defaultUnit) {
   const match = /^([0-9]+(?:[.,][0-9]{1,3})?)\s*(mg|kg|g|lbs?|oz)?$/i.exec(String(text).trim());
-  if (!match) throw new Error("Enter a weight such as 1000g or 10 lbs.");
+  if (!match) throw new Error(settingsText("Enter a weight such as 1000g or 10 lbs.", "Anna paino yksikköineen, esimerkiksi 1000 g tai 10 lb."));
   return { measured_weight: Number(match[1].replace(",", ".")), weight_unit: (match[2]?.toLowerCase() || defaultUnit)?.replace(/^lbs$/, "lb") };
 }
 
@@ -1125,95 +1246,149 @@ function manufacturerField(name, label, value = "") {
 }
 
 function originField(value = "") {
-  return `<label>Made in<input list="product-countries" maxlength="60" name="made_in" value="${escapeHtml(value)}"></label>
-    <datalist id="product-countries"></datalist>`;
+  return `<label>${settingsText("Made in","Valmistusmaa")}<select name="made_in">
+    <option value="">—</option>${value ? `<option selected value="${escapeHtml(value)}">${escapeHtml(value)}</option>` : ""}
+  </select></label>`;
 }
 
 function extraFields(fields, item = {}) {
   return `<details class="pdb-other"><summary>${settingsText("Other", "Muut")}</summary><div class="pdb-fields">
     ${fields}
-    <label class="pdb-origins">Raw material origins<select multiple name="raw_origins"></select></label>
-    <label class="pdb-wide">Info<input name="info" maxlength="10000" value="${escapeHtml(item.info)}"></label>
+    <div class="pdb-origins"><label>${settingsText("Raw material origins","Raaka-aineiden alkuperämaat")}
+      <select data-add-origin><option value="">${settingsText("Add a country…","Lisää maa…")}</option></select></label>
+      <div data-origin-chips></div></div>
+    <label class="pdb-wide">${settingsText("Info", "Lisätiedot")}<input name="info" maxlength="10000" value="${escapeHtml(item.info)}"></label>
   </div></details>
-  <label class="pdb-wide">Note<textarea name="note" maxlength="10000">${escapeHtml(item.note)}</textarea></label>`;
+  <label class="pdb-wide">${settingsText("Note", "Muistiinpano")}<textarea name="note" maxlength="10000">${escapeHtml(item.note)}</textarea></label>`;
 }
 
-function selectOrigins(form, codes) {
-  const select = form.elements.raw_origins;
-  const selected = new Set(codes || []);
-  for (const option of select.options) option.selected = selected.delete(option.value);
-  for (const code of selected) select.add(new Option(code, code, true, true));
+function productCountries(registered) {
+  const locale = settingsText("en","fi");
+  const names = new Intl.DisplayNames([locale], {type:"region"});
+  // Include territories without language suggestions in the contact registry.
+  const codes = [...Object.keys(countryLocaleLanguages), "AQ","BV","EH","GS","HM","TF"];
+  const countries = new Map(codes.map(code => [code, names.of(code)]));
+  for (const row of registered) countries.set(row.code, localizedLabel(row) || countries.get(row.code));
+  return [...countries].sort((a,b) => a[1].localeCompare(b[1],locale)).map(([code,name]) => [code,code+" · "+name]);
+}
+
+function selectOrigins(form, codes, madeIn = form.elements.made_in.value) {
+  const select = form.elements.made_in;
+  const labels = form.countryLabels || new Map();
+  const current = String(madeIn || "").trim();
+  const match = [...labels.keys()].find(code => code === current.toUpperCase() ||
+    labels.get(code).slice(code.length + 3).toLowerCase() === current.toLowerCase());
+  if (current && !match && ![...select.options].some(option => option.value === current)) {
+    select.add(new Option(current,current));
+  }
+  select.value = match || current;
+  const selected = new Set(Array.isArray(codes) ? codes : []);
+  const chips = form.querySelector("[data-origin-chips]");
+  const add = form.querySelector("[data-add-origin]");
+  function refresh() {
+    chips.replaceChildren();
+    for (const code of selected) {
+      const field = document.createElement("input");
+      field.type = "hidden";
+      field.name = "raw_origins";
+      field.value = code;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "table-action";
+      remove.textContent = (labels.get(code) || code) + " ×";
+      remove.onclick = () => { selected.delete(code); refresh(); };
+      chips.append(field,remove);
+    }
+    for (const option of add.options) option.disabled = selected.has(option.value);
+    add.value = "";
+  }
+  add.onchange = () => { if (add.value) selected.add(add.value); refresh(); };
+  refresh();
 }
 
 async function loadCountries(form) {
-  try {
-    const rows = await api("/api/settings/countries");
-    const select = form.elements.raw_origins;
-    const codes = [...select.selectedOptions].map(option => option.value);
-    select.replaceChildren();
-    for (const country of rows) {
-      form.querySelector("#product-countries").append(new Option(country.name_en, country.code));
-      select.add(new Option(country.name_en, country.code));
+  function populate(rows) {
+    const madeIn = form.elements.made_in.value;
+    const codes = new FormData(form).getAll("raw_origins");
+    const labels = productCountries(rows);
+    form.countryLabels = new Map(labels);
+    const add = form.querySelector("[data-add-origin]");
+    add.length = 1;
+    form.elements.made_in.length = 1;
+    for (const [code,label] of labels) {
+      add.add(new Option(label,code));
+      form.elements.made_in.add(new Option(label,code));
     }
-    selectOrigins(form, codes);
-  } catch (error) { showNotice(error.message, "error"); }
+    selectOrigins(form,codes,madeIn);
+  }
+  populate([]);
+  try { populate(await api("/api/settings/countries")); }
+  catch (error) { showNotice(error.message, "error"); }
+}
+
+function showWeightFields(form, enabled) {
+  for (const key of ["gross_weight","gross_weight_unit","measured_weight","weight_unit","tare_weight"]) {
+    const field = form.elements[key];
+    if (!field) continue;
+    field.disabled = !enabled;
+    field.closest("label").hidden = !enabled;
+  }
 }
 
 function productForm(product = {}) {
   return `<form class="editor-form pdb-fields" id="product-form">
     <input type="hidden" name="id" value="${escapeHtml(product.id || "")}">
     ${classificationControls(true)}
-    <label>Name<input required name="name" value="${escapeHtml(product.name)}"></label>
-    <label>Brand<input name="brand" value="${escapeHtml(product.brand)}"></label>
-    <label>Identifier<input name="identifier" value="${escapeHtml(visibleIdentifier(product))}" placeholder="6410380060282"></label>
-    <label>Identifier type<input name="identifier_type" value="${escapeHtml(product.identifier_type || "ean13")}"></label>
-    <label>Quantity<input name="qty_value" type="number" step="0.001" value="${escapeHtml(product.qty_value)}"></label>
-    <label>Quantity unit<input name="unit_symbol" list="unit-suggestions" value="${escapeHtml(product.unit_symbol)}"></label>
-    <datalist id="unit-suggestions">${unitOptionsMarkup()}</datalist>
-    <label class="pdb-start">Packaged weight<input type="number" min="0" step="0.001" name="gross_weight" value="${escapeHtml(product.extra_data?.gross_weight ?? "")}"></label>
+    <label>${settingsText("Name", "Nimi")}<input required name="name" value="${escapeHtml(product.name)}"></label>
+    <label>${settingsText("Brand", "Tuotemerkki")}<input name="brand" value="${escapeHtml(product.brand)}"></label>
+    ${identifierEditor(product)}
+    <div class="pdb-wide quantity-row">
+      <label>${settingsText("Quantity", "Määrä")}<input name="qty_value" type="number" step="0.001" value="${escapeHtml(product.qty_value)}"></label>
+      ${quantityUnitField("unit_symbol", product.unit_symbol)}
+      <label class="tracking-choice"><input type="checkbox" name="weight_tracking" ${product.weight_tracking ? "checked" : ""}><span>${settingsText("Weight tracking","Painon<wbr>seuranta")}</span></label>
+    </div>
+    <label class="pdb-start">${settingsText("Packaged weight", "Paino pakkauksineen")}<input type="number" min="0" step="0.001" name="gross_weight" value="${escapeHtml(product.extra_data?.gross_weight ?? "")}"></label>
     ${tareWeightField(product.extra_data?.tare_weight)}
-    <label>Weight unit<select name="gross_weight_unit">${["g","kg","mg","lb","oz"].map(unit => `<option ${unit === defaultWeightUnit(product) ? "selected" : ""}>${unit}</option>`).join("")}</select></label>
-    <label>${settingsText("Default shelf life (days)", "Oletussäilyvyys (päivää)")}<input name="default_shelf_life_days" type="number" min="0" step="1" value="${escapeHtml(product.default_shelf_life_days ?? "")}"></label>
-    ${manufacturerField("default_manufacturer", "Default manufacturer", product.default_manufacturer)}
-    ${originField(product.made_in)}
+    <label>${settingsText("Weight unit", "Painoyksikkö")}<select name="gross_weight_unit">${["g","kg","mg","lb","oz"].map(unit => `<option ${unit === defaultWeightUnit(product) ? "selected" : ""}>${unit}</option>`).join("")}</select></label>
+    <label data-food-only>${settingsText("Default shelf life (days)", "Oletussäilyvyys (päivää)")}<input name="default_shelf_life_days" type="number" min="0" step="1" value="${escapeHtml(product.default_shelf_life_days ?? "")}"></label>
+    ${manufacturerField("default_manufacturer", settingsText("Default manufacturer", "Oletusvalmistaja"), product.default_manufacturer)}
     ${catalogDetailFields(product)}
-    ${extraFields(`<label>Default budget 1NT-ID<input name="default_budget_ref" value="${escapeHtml(product.default_budget_ref)}"></label>`, product)}
-    <div class="form-actions pdb-wide"><button>${product.id ? "Save product" : "Add product"}</button>
-      <button type="button" id="product-cancel">Cancel</button></div>
+    ${extraFields(`${originField(product.made_in)}<label>${settingsText("Default budget 1NT-ID", "Oletusbudjetin 1NT-ID")}<input name="default_budget_ref" value="${escapeHtml(product.default_budget_ref)}"></label>`, product)}
+    <div class="form-actions pdb-wide"><button>${product.id ? settingsText("Save product", "Tallenna tuote") : settingsText("Add product", "Lisää tuote")}</button>
+      <button type="button" id="product-cancel">${settingsText("Cancel", "Peruuta")}</button></div>
   </form>`;
 }
 
 function stockOtherFields() {
-  return extraFields(`<label>Status<select name="status_id">${stockStatuses.map(([id,label]) =>
+  return extraFields(`<label>${settingsText("Status", "Tila")}<select name="status_id">${stockStatuses().map(([id,label]) =>
     `<option value="${id}" ${id === 1 ? "selected" : ""}>${label}</option>`).join("")}</select></label>
-    <label>Condition<input name="condition_name" maxlength="100"></label>${originField()}`);
+    <label>${settingsText("Condition", "Kunto")}<input name="condition_name" maxlength="100"></label>${originField()}`);
 }
 
 function stockDates() {
-  return `<label>Expiration date<input type="date" name="expiry_date"></label>
-    <label>Expiration type<select name="expiry_type"><option value="">—</option>
-      <option value="best_before">Best before</option><option value="use_by">Use by</option></select></label>`;
+  return `<label>${settingsText("Expiration date", "Päiväys")}<input type="date" name="expiry_date"></label>
+    <label>${settingsText("Expiration type", "Päiväyksen tyyppi")}<select name="expiry_type"><option value="">—</option>
+      <option value="best_before">${settingsText("Best before", "Parasta ennen")}</option><option value="use_by">${settingsText("Use by", "Viimeinen käyttöpäivä")}</option></select></label>`;
 }
 
 function stockFormMarkup(edit = false) {
   return `<form class="editor-form pdb-fields" id="${edit ? "stock-edit" : "stock-form"}">
     ${edit ? "" : productSearchControl("product_ref") + classificationControls()}
     ${stockIdentityInput("purchased_at")}
-    ${edit ? "" : `<label>Quantity<input name="quantity" type="number" step="0.001"></label>
-      <label>Quantity unit<input name="quantity_unit" list="unit-suggestions"></label>
-      <datalist id="unit-suggestions">${unitOptionsMarkup()}</datalist>`}
+    ${edit ? "" : `<label>${settingsText("Quantity", "Määrä")}<input name="quantity" type="number" step="0.001"></label>
+      ${quantityUnitField("quantity_unit")}`}
     ${stockDates()}
-    ${edit ? "" : '<label class="pdb-start">Packaged weight<input name="measured_weight"></label>'}
+    ${edit ? "" : `<label class="pdb-start">${settingsText("Packaged weight", "Paino pakkauksineen")}<input name="measured_weight"></label>`}
     ${tareWeightField()}
-    ${edit ? "" : `<label>Weight unit<select name="weight_unit">${["g","kg","mg","lb","oz"].map(unit => `<option>${unit}</option>`).join("")}</select></label>`}
+    ${edit ? "" : `<label>${settingsText("Weight unit", "Painoyksikkö")}<select name="weight_unit">${["g","kg","mg","lb","oz"].map(unit => `<option>${unit}</option>`).join("")}</select></label>`}
     ${stockIdentityInput("manufactured_at")}
-    ${manufacturerField("manufacturer", "Manufacturer")}
+    ${manufacturerField("manufacturer", settingsText("Manufacturer", "Valmistaja"))}
     ${stockIdentityInput("packaged_at")}
     ${edit ? "" : stockLocationControl()}
     ${stockIdentityInput("batch_number")}${stockIdentityInput("serial_number")}
     ${stockOtherFields()}
-    <div class="form-actions pdb-wide"><button>${edit ? "Save" : "Add to inventory"}</button>
-      <button type="button" ${edit ? 'onclick="this.closest(&quot;dialog&quot;).close()"' : 'class="cancel-product-flow"'}>Cancel</button></div>
+    <div class="form-actions pdb-wide"><button>${edit ? settingsText("Save", "Tallenna") : settingsText("Add to inventory", "Lisää varastoon")}</button>
+      <button type="button" ${edit ? 'onclick="this.closest(&quot;dialog&quot;).close()"' : 'class="cancel-product-flow"'}>${settingsText("Cancel", "Peruuta")}</button></div>
   </form>`;
 }
 
@@ -1224,10 +1399,6 @@ function readStockFields(form, payload) {
   payload.status_id = Number(payload.status_id);
   payload.raw_material_countries = new FormData(form).getAll("raw_origins");
   delete payload.raw_origins;
-}
-
-function unitOptionsMarkup() {
-  return state.units.map(unit => `<option value="${escapeHtml(unit.symbol || unit.name)}">${escapeHtml(unit.name)}</option>`).join("");
 }
 
 function stockLocationLabel(location) {
@@ -1298,7 +1469,8 @@ function stockPicker() {
 function renderPdbMenu() {
   const t = settingsText;
   const tables = pdbTables();
-  return `<div class="settings-groups" lang="${t("en", "fi")}">
+  return `<div class="settings-groups" data-favorite-menu lang="${t("en", "fi")}">
+    ${favoriteTiles([1101, 1110])}
     <section class="settings-group settings-group-1">
       <h3>${t("Actions", "Toiminnot")}</h3>
       <div class="settings-tiles">
@@ -1314,19 +1486,32 @@ function renderPdbMenu() {
   </div>`;
 }
 
-function renderPdbCatalog() {
+function renderPdbPriceHistory() {
   const t = settingsText;
-  return `<section class="panel fleet-list-view">
+  const headings = [
+    t("Date and time", "Päivämäärä ja aika"), t("Product", "Tuote"), t("Brand", "Tuotemerkki"),
+    "1NT-ID", t("Store", "Kauppa"), t("Price", "Hinta"), t("Currency", "Valuutta"),
+    t("Unit price", "Vertailuhinta"), t("Info", "Lisätiedot"),
+  ];
+  const products = new Map(state.products.map(product => [product.id, product]));
+  const stores = new Map(state.locations.map(store => [String(store.id), [store.name, store.city].filter(Boolean).join(" · ")]));
+  const priceFormat = new Intl.NumberFormat(t("en-GB", "fi-FI"), { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false });
+  const rows = state.prices.map(row => {
+    const product = products.get(row.product_id);
+    const store = stores.get(String(row.location_ref)) || row.location_ref;
+    const cells = [displayWallTime(row.price_date), row.product_name, product?.brand, product?.public_id,
+      store, priceFormat.format(row.price), row.currency, historicalUnitPrice(row), row.info];
+    return `<tr>${cells.map((value, index) => {
+      const date = index === 0 ? ` data-filter-date="${escapeHtml(row.price_date?.slice(0, 10))}"` : "";
+      return `<td data-label="${headings[index]}"${date}>${escapeHtml(value || "—")}</td>`;
+    }).join("")}</tr>`;
+  });
+  return `<section class="panel fleet-list-view" lang="${t("en", "fi")}">
     <div class="fleet-list-heading">
-      <div><button type="button" class="table-action" data-products-launch="overview">${t("Back to PDB", "Takaisin PDB:hen")}</button><h2>${t("Product catalog", "Tuotekatalogi")}</h2></div>
-      <div class="form-actions">
-        <button type="button" class="table-action" id="pdb-add-product">${t("＋ Add product", "＋ Lisää tuote")}</button>
-        <button type="button" class="table-action" data-products-launch="categories">${registryTitle("product-categories")}</button>
-        <button type="button" class="table-action" data-products-launch="prices">${t("Price history", "Hintahistoria")}</button>
-      </div>
+      <h2>${workspaceLabel("products", "price-history")}</h2>
+      <button type="button" class="table-action" data-products-launch="manage">${t("Back to Manage", "Takaisin hallintaan")}</button>
     </div>
-    ${catalogFilters()}
-    <div class="fleet-table-scroll">${productDenseTable()}</div>
+    ${filterGrid(headings, rows, t("No prices recorded yet.", "Hintoja ei ole vielä kirjattu."))}
   </section>`;
 }
 
@@ -1344,7 +1529,7 @@ function stockIdentityInput(name) {
 }
 
 function expiryTypeLabel(item) {
-  return { best_before: "Best before", use_by: "Use by" }[item.expiry_type] || "—";
+  return { best_before: settingsText("Best before", "Parasta ennen"), use_by: settingsText("Use by", "Viimeinen käyttöpäivä") }[item.expiry_type] || "—";
 }
 
 function stockIdentityFacts(item) {
@@ -1354,44 +1539,44 @@ function stockIdentityFacts(item) {
 
 function renderProducts() {
   const editing = state.products.find((item) => item.id === state.editingProductId);
-  const visiblePrices = state.selectedProductId ? state.prices.filter(price => price.product_id === state.selectedProductId) : state.prices;
   const pdbList = state.productsMode === "inventory" ? state.stock : state.products;
   const pdbRecord = state.view === "products" && ["inventory", "catalog"].includes(state.productsMode)
     ? pdbList.find(item => item.id === state.selectedPdbRecordId)
     : null;
-  const productAreaLabel = state.view === "prvex" ? "PRVEX" : "PDB";
-  contentGrid.innerHTML = state.productsSettings && state.productEditorOpen ? state.view === "prvex" ? `<section class="panel prvex-list-panel"><div class="prvex-list-heading"><button type="button" class="prvex-back" id="prvex-edit-back">← Back to catalog</button><span class="prvex-tag">${editing?.public_id ? `1NT-ID ${escapeHtml(editing.public_id)}` : "NEW"}</span></div><h2>${editing ? escapeHtml(editing.name) : "New product"}</h2>${productForm(editing)}</section>` : `<section class="panel"><h3>${editing ? escapeHtml(editing.name) : "New product"}</h3>${productForm(editing)}</section>`
+  contentGrid.innerHTML = state.productsSettings && state.productEditorOpen ? state.view === "prvex" ? `<section class="panel prvex-list-panel"><div class="prvex-list-heading"><button type="button" class="prvex-back" id="prvex-edit-back">← ${settingsText("Back to catalog", "Takaisin katalogiin")}</button><span class="prvex-tag">${editing?.public_id ? `1NT-ID ${escapeHtml(editing.public_id)}` : settingsText("NEW", "UUSI")}</span></div><h2>${editing ? escapeHtml(editing.name) : settingsText("New product", "Uusi tuote")}</h2>${productForm(editing)}</section>` : `<section class="panel"><h3>${editing ? escapeHtml(editing.name) : settingsText("New product", "Uusi tuote")}</h3>${productForm(editing)}</section>`
     : pdbRecord ? renderPdbRecord(pdbRecord)
     : state.productsMode === "overview" ? state.view === "prvex" ? renderPrvexOverview() : renderPdbMenu()
-    : state.productsMode === "inventory" ? state.view === "prvex" ? renderPrvexInventory() : `<section class="panel fleet-list-view"><div class="fleet-list-heading"><div><p class="eyebrow">${productAreaLabel} / INVENTORY</p><h2>My inventory</h2></div><dialog class="station-price-dialog" id="edit-stock-dialog"><h2>Edit inventory item</h2>${stockFormMarkup(true)}</dialog><div class="prvex-list-controls portal-inventory-controls">
-      ${inventoryAddressSelect("portal-address", state.portalInventoryAddress)}
-      ${inventoryGroupingSelect("portal-grouping", state.portalInventoryGrouping)}
-    </div><button type="button" class="table-action" id="pdb-add-inventory">＋ Add item</button></div><div class="fleet-table-scroll"><table class="dense-data-table product-list"><thead><tr><th>1NT-ID</th><th>Product</th><th>${settingsText("Product 1NT-ID", "Tuotteen 1NT-ID")}</th><th>Quantity</th><th>Weight</th><th>Location</th><th>Details</th></tr></thead>${portalInventoryRows()}</table></div></section>`
-    : state.productsMode === "catalog" ? state.view === "prvex" ? renderPrvexCatalog() : renderPdbCatalog()
+    : state.productsMode === "inventory" ? state.view === "prvex" ? renderPrvexInventory() : renderPdbList(true)
+    : state.productsMode === "catalog" ? state.view === "prvex" ? renderPrvexCatalog() : renderPdbList(false)
+    : state.productsMode === "price-history" ? renderPdbPriceHistory()
     : state.productsMode === "manage" ? `<div class="settings-groups" lang="${settingsText("en", "fi")}">
       <section class="settings-group settings-group-2">
         <h3>${settingsText("Other", "Muut")}</h3>
         <div class="settings-tiles">
+          <button type="button" class="settings-tile" data-manage-favorites ${state.favoritesUnavailable ? "disabled" : ""}>${settingsText("Manage favorites", "Hallitse suosikkeja")}</button>
+          <button type="button" class="settings-tile" data-products-launch="price-history"><span>${workspaceLabel("products", "price-history")}</span><span class="settings-tile-arrow" aria-hidden="true">›</span></button>
           <button type="button" class="settings-tile" id="pdb-add-product"><span>${settingsText("Add product to catalog", "Lisää tuote katalogiin")}</span><span class="settings-tile-arrow" aria-hidden="true">›</span></button>
         </div>
       </section></div>`
     : state.productsMode === "storage-list" ? `<section class="panel"><h2>Storage locations</h2>${prvexGroupedRows(state.stock, item => [item.stock_location_id || "", stockItemLocation(item) || "Unassigned"], item => item.product_name, item => `<button class="prvex-compact-row" data-location-item="${item.id}">${escapeHtml(item.product_name)} · ${escapeHtml(item.public_ref)}</button>`, "Inventory is empty.")}<button data-products-launch="storage">Manage storage locations</button></section>`
-    : state.productsMode === "stock-new" ? `<section class="panel"><h2>Add to inventory</h2>${stockFormMarkup()}</section>`
+    : state.productsMode === "stock-new" ? `<section class="panel"><h2>${settingsText("Add to inventory", "Lisää varastoon")}</h2>${stockFormMarkup()}</section>`
     : state.productsMode === "weight-update" ? renderPrvexWeightUpdate()
-    : state.productsMode === "prices" ? `<section class="panel"><h2>Price history${state.selectedProductId ? ` · ${escapeHtml(state.products.find(p=>p.id===state.selectedProductId)?.name || "Selected product")}` : ""}</h2><form id="price-form" class="editor-form">${productSearchControl("product_id")}<label>Price<input name="price" type="number" step="0.01" required></label><label>${settingsText("Currency", "Valuutta")}<select name="currency" required>${currencyOptions()}</select></label><label>${settingsText("Unit price", "Vertailuhinta")}<output data-price-comparison>—</output></label><label>Company / store<select name="location_ref"><option value="">No location</option>${state.locations.map(location=>`<option value="${location.id}">${escapeHtml(location.name)}${location.city ? ` · ${escapeHtml(location.city)}` : ""}</option>`).join("")}</select></label><label>${settingsText("Date and time", "Päivämäärä ja kellonaika")}<input name="price_date" type="datetime-local" value="${wallTime(Date.now(), dateTimeFormat(state.preferences.time_zone)).slice(0, 16)}" required></label><label class="span-2">Info<input name="info"></label><div class="form-actions span-2"><button>Save price</button><button type="button" class="cancel-product-flow">Back</button></div></form><table class="data-table"><thead><tr><th>Date</th><th>Product</th><th>Price</th><th>${settingsText("Unit price", "Vertailuhinta")}</th><th>Location</th><th>Info</th></tr></thead><tbody>${visiblePrices.map(p=>`<tr><td>${escapeHtml(displayWallTime(p.price_date))}</td><td>${escapeHtml(p.product_name)}</td><td>${escapeHtml(p.price)} ${escapeHtml(p.currency)}</td><td>${escapeHtml(historicalUnitPrice(p))}</td><td>${escapeHtml(state.locations.find(location=>String(location.id)===String(p.location_ref))?.name || p.location_ref)}</td><td>${escapeHtml(p.info)}</td></tr>`).join("")||"<tr><td colspan=6>No price records yet.</td></tr>"}</tbody></table></section>`
+    : state.productsMode === "prices" ? productPriceForm()
     : state.productsMode === "settings" && state.view === "prvex" ? renderPrvexSettings()
     : state.productsSettings ? `
     <section class="panel"><h2>Settings</h2><p>Shared product descriptions are managed here. Personal inventory is recorded separately.</p><h3>Product records</h3>${productTable()}</section>
   ` : `
     <section class="panel"><h2>Main · my inventory</h2>${stockTable()}</section>`;
   bindCatalogFilters(contentGrid);
-  for (const [id, key] of [["portal-address", "portalInventoryAddress"], ["portal-grouping", "portalInventoryGrouping"]]) {
-    contentGrid.querySelector(`#${id}`)?.addEventListener("change", event => {
-      state[key] = event.target.value;
-      render();
-      contentGrid.querySelector(`#${id}`)?.focus();
+  if (state.view === "products") {
+    const open = favorite => switchView("products", favorite.view_number === 1110 ? "inventory" : "catalog", {favorite});
+    contentGrid.querySelectorAll("[data-favorite]").forEach(button => button.onclick = () => {
+      const item = favoritesFor([1101, 1110]).find(row => row.id === Number(button.dataset.favorite));
+      if (item) open(item);
     });
+    contentGrid.querySelector("[data-manage-favorites]")?.addEventListener("click", () => manageFavorites([1101, 1110], open));
   }
+  if (state.productsMode === "price-history") wireColumnFilters();
   contentGrid.querySelectorAll("[data-location-item]").forEach(button => button.onclick = () => {
     switchView(state.view, "inventory", { stockId: Number(button.dataset.locationItem) });
   });
@@ -1401,10 +1586,11 @@ function renderProducts() {
     dialog.dataset.id = item.id;
     const editor = dialog.querySelector("form");
     editor.querySelector("details").open = false;
-    for (const key of ["manufacturer", "condition_name", "made_in", "expiry_date", "expiry_type"]) {
+    for (const key of ["manufacturer", "condition_name", "expiry_date", "expiry_type"]) {
       editor.elements[key].value = item[key] ?? "";
     }
-    selectOrigins(editor, item.raw_material_countries);
+    selectOrigins(editor, item.raw_material_countries, item.made_in || "");
+    showWeightFields(editor, item.weight_tracking);
     if (!editor.dataset.initialized) {
       editor.dataset.initialized = "true";
       loadCountries(editor);
@@ -1422,12 +1608,12 @@ function renderProducts() {
     const form = event.currentTarget;
     const details = Object.fromEntries(new FormData(form));
     readStockFields(form, details);
-    details.tare_weight = details.tare_weight === "" ? null : Number(details.tare_weight);
+    if ("tare_weight" in details) details.tare_weight = details.tare_weight === "" ? null : Number(details.tare_weight);
     try {
       await api(`/api/stock/${form.closest("dialog").dataset.id}/details`, { method: "PUT", body: JSON.stringify(details) });
       form.closest("dialog").close();
       await loadAll();
-    } catch (error) { showNotice(error.message, "error"); }
+    } catch (error) { showNotice(productFormError(error), "error"); }
   });
   contentGrid.querySelector("[data-open-stock]")?.addEventListener("click", () => contentGrid.querySelector("#stock-picker").showModal());
   contentGrid.querySelector("#stock-picker form")?.addEventListener("submit", event => {
@@ -1436,7 +1622,6 @@ function renderProducts() {
     event.currentTarget.closest("dialog").close();
     switchView(state.view, "inventory", { stockId: id });
   });
-  if (state.view === "prvex") contentGrid.querySelector("#price-form + table")?.remove();
   if (state.productsSettings && state.productEditorOpen) wireProductForm();
   contentGrid.querySelectorAll("[data-products-launch]").forEach(button => button.addEventListener("click", () => {
     const mode = button.dataset.productsLaunch;
@@ -1473,10 +1658,10 @@ function renderProducts() {
       state.productsSettings = true;
       state.productEditorOpen = true;
       render();
-      const fields = contentGrid.querySelector("#product-form").elements;
-      fields.identifier.value = state.scannedProduct.identifier;
-      fields.identifier_type.value = state.scannedProduct.type;
-      fields.name.focus();
+      const editor = contentGrid.querySelector("#product-form");
+      editor.querySelector("[data-code]").value = state.scannedProduct.identifier;
+      editor.querySelector("[data-kind]").value = state.scannedProduct.type;
+      editor.elements.name.focus();
       return;
     }
     if (action === "new-product") { state.productsMode = "catalog"; state.productEditorOpen = true; state.productsSettings = true; state.editingProductId = null; render(); return; }
@@ -1542,7 +1727,7 @@ function renderProducts() {
       for (const row of rows) {
         const li = document.createElement("li");
         li.textContent = index === 5
-          ? `${displayWallTime(row.changed_at)} · ${stockStatuses.find(([id]) => id === row.status_id)?.[1] || row.status_id}`
+          ? `${displayWallTime(row.changed_at)} · ${stockStatuses().find(([id]) => id === row.status_id)?.[1] || row.status_id}`
           : `${row.happened_at} · ${location(row.from_location_id)} → ${location(row.to_location_id)}`;
         list.append(li);
       }
@@ -1567,23 +1752,26 @@ function renderProducts() {
     payload.quantity = payload.quantity ? Number(payload.quantity) : null;
     payload.stock_location_id = payload.stock_location_id ? Number(payload.stock_location_id) : null;
     try {
-      if (payload.measured_weight.trim()) Object.assign(payload, parseWeight(payload.measured_weight, payload.weight_unit || "g"));
-      else payload.measured_weight = null;
-      payload.tare_weight = payload.tare_weight === "" ? null :
-        convertPackageWeight(payload.tare_weight, form.dataset.weightUnit || payload.weight_unit, payload.weight_unit);
+      if ("measured_weight" in payload) {
+        if (payload.measured_weight.trim()) Object.assign(payload, parseWeight(payload.measured_weight, payload.weight_unit || "g"));
+        else payload.measured_weight = null;
+        payload.tare_weight = payload.tare_weight === "" ? null :
+          convertPackageWeight(payload.tare_weight, form.dataset.weightUnit || payload.weight_unit, payload.weight_unit);
+      }
       await api("/api/stock", { method: "POST", body: JSON.stringify(payload) });
       state.productsMode = "inventory";
       state.selectedStockId = null;
       await loadAll();
-      showNotice("Inventory item added.", "success");
-    } catch (error) { showNotice(error.message, "error"); }
+      showNotice(settingsText("Inventory item added.", "Tuote lisätty varastoon."), "success");
+    } catch (error) { showNotice(productFormError(error), "error"); }
   });
-  document.querySelector("#pdb-add-inventory")?.addEventListener("click",()=>{state.productsMode="stock-new";render();});
+  document.querySelector("#pdb-add-inventory")?.addEventListener("click", () => switchView("products", "stock-new"));
   document.querySelector("#pdb-add-product")?.addEventListener("click",()=>{state.productsMode="catalog";state.productEditorOpen=true;state.productsSettings=true;state.editingProductId=null;render();});
   const priceForm = contentGrid.querySelector("#price-form");
   if (priceForm) wireProductSearch(priceForm, state.selectedProductId);
   const stockForm = contentGrid.querySelector("#stock-form");
   if (stockForm) {
+    showWeightFields(stockForm, false);
     loadCountries(stockForm);
     wireProductSearch(stockForm, state.view === "prvex" ? state.selectedPrvexProductId : null);
     stockForm.elements.weight_unit.addEventListener("change", () => {
@@ -1651,10 +1839,20 @@ function renderProducts() {
 }
 
 function renderPrvexWeightUpdate() {
-  return `<section class="panel prvex-list-panel"><span class="prvex-tag">INVENTORY FUNCTION</span><h2>Update weight</h2><form id="weight-update-form" class="editor-form"><label>Find stock item<input id="stock-search" type="search" placeholder="${settingsText("Search by product name or 1NT-ID", "Hae tuotteen nimellä tai 1NT-ID:llä")}"></label><label>Product or stock item<select id="weight-stock-select" name="stock_item_id" required>${state.stock.map(item=>{const product=state.products.find(row=>row.id===item.product_id);return `<option value="${item.id}" ${item.id === state.selectedStockId ? "selected" : ""}>${escapeHtml(item.product_name)} · ${escapeHtml(product?.public_id || "")} · ${escapeHtml(item.public_ref)}</option>`;}).join("")}</select></label><label>Weight<input name="measured_weight" required></label><label>Weight unit<input name="weight_unit" readonly></label><label class="span-2">Note<input name="note" placeholder="Optional"></label><div class="form-actions span-2"><button>Save weight</button><button type="button" class="cancel-product-flow">Cancel</button></div></form></section>`;
+  if (!state.stock.some(item => item.weight_tracking)) return `<p>${settingsText("No items with weight tracking.", "Ei punnittavia tuotteita.")}</p>`;
+  return `<section class="panel prvex-list-panel"><span class="prvex-tag">INVENTORY FUNCTION</span><h2>Update weight</h2><form id="weight-update-form" class="editor-form"><label>Find stock item<input id="stock-search" type="search" placeholder="${settingsText("Search by product name or 1NT-ID", "Hae tuotteen nimellä tai 1NT-ID:llä")}"></label><label>Product or stock item<select id="weight-stock-select" name="stock_item_id" required>${state.stock.filter(item => item.weight_tracking).map(item=>{const product=state.products.find(row=>row.id===item.product_id);return `<option value="${item.id}" ${item.id === state.selectedStockId ? "selected" : ""}>${escapeHtml(item.product_name)} · ${escapeHtml(product?.public_id || "")} · ${escapeHtml(item.public_ref)}</option>`;}).join("")}</select></label><label>Weight<input name="measured_weight" required></label><label>Weight unit<input name="weight_unit" readonly></label><label class="span-2">Note<input name="note" placeholder="Optional"></label><div class="form-actions span-2"><button>Save weight</button><button type="button" class="cancel-product-flow">Cancel</button></div></form></section>`;
 }
 
-const stockStatuses = [[0,"Inactive"],[1,"Active"],[2,"In use"],[3,"On hold"],[6,"Expired"],[12,"Refunded"],[13,"Sold"],[15,"Gifted"],[16,"Consumed"]];
+function stockStatuses() {
+  const t = settingsText;
+  return [
+    [0, t("Inactive", "Ei aktiivinen")], [1, t("Active", "Aktiivinen")],
+    [2, t("In use", "Käytössä")], [3, t("On hold", "Odottaa")],
+    [6, t("Expired", "Vanhentunut")], [12, t("Refunded", "Hyvitetty")],
+    [13, t("Sold", "Myyty")], [15, t("Gifted", "Lahjoitettu")],
+    [16, t("Consumed", "Käytetty loppuun")],
+  ];
+}
 
 function inventoryAddressSelect(controlId, selected) {
   const addresses = new Map(state.stockLocations.filter(location => location.address_id)
@@ -1675,7 +1873,8 @@ function prvexAddressControl() {
 
 function inventoryGroupingSelect(id, selected) {
   return `<select id="${id}" aria-label="Group by"><option value="shelf">Stock location</option>
-    <option value="category" ${selected === "category" ? "selected" : ""}>Product category</option></select>`;
+    <option value="category" ${selected === "category" ? "selected" : ""}>Product category</option>
+    ${id === "portal-grouping" ? `<option value="none" ${selected === "none" ? "selected" : ""}>${settingsText("No grouping","Ei ryhmittelyä")}</option>` : ""}</select>`;
 }
 
 function prvexGroupedRows(items, groupBy, nameOf, renderRow, emptyMessage) {
@@ -1699,15 +1898,16 @@ function catalogFacts(product) {
   const labels = {
     default_manufacturer: "Default manufacturer", public_id: "1NT-ID", name: "Name", brand: "Brand", identifier: "Identifier",
     identifier_display: "Display identifier", identifier_type: "Identifier type", qty_value: "Package quantity",
-    unit_symbol: "Quantity unit", default_shelf_life_days: "Default shelf life (days)", made_in: "Made in",
+    unit_symbol: settingsText("Quantity unit", "Määräyksikkö"), default_shelf_life_days: "Default shelf life (days)", made_in: "Made in",
     default_budget_ref: "Default budget reference", info: "Info", note: "Note", status_id: "Status ID",
     category_id: "Category ID", id: "Catalog record ID",
   };
-  const fields = Object.entries(labels).map(([key, label]) => [label, product[key]]);
+  if (!isFoodClass(product.class_prefix)) delete labels.default_shelf_life_days;
+  const fields = Object.entries(labels).map(([key, label]) => [label, key === "unit_symbol" ? quantityUnitLabel(product[key]) : product[key]]);
   fields.push(...structuredFacts(product));
   const extraLabels = { tare_weight: "Empty package weight", gross_weight: "Packaged weight", gross_weight_unit: "Weight unit", raw_material_countries: "Raw material origins" };
   for (const [key, value] of Object.entries(product.extra_data || {})) {
-    if (!Object.hasOwn(extraLabels, key)) continue;
+    if (!Object.hasOwn(extraLabels, key) || (!product.weight_tracking && key !== "raw_material_countries")) continue;
     fields.push([extraLabels[key], Array.isArray(value) && value.every(item => typeof item === "string")
       ? value.join(", ") : value && typeof value === "object" ? JSON.stringify(value) : value]);
   }
@@ -1729,39 +1929,22 @@ function inventoryGroupBy(locations, address, byCategory) {
   };
 }
 
-function portalInventoryRows() {
-  const locations = new Map(state.stockLocations.map(row => [row.id, row]));
-  const address = state.portalInventoryAddress;
-  const groupBy = inventoryGroupBy(locations, address, state.portalInventoryGrouping === "category");
-  const groups = new Map();
-  for (const item of state.stock) {
-    if (address && String(locations.get(item.stock_location_id)?.address_id) !== address) continue;
-    const [key, label] = groupBy(item);
-    if (!groups.has(key)) groups.set(key, { label, items: [] });
-    groups.get(key).items.push(item);
-  }
-  if (!groups.size) return `<tbody><tr><td colspan="7">${address ? "No inventory items at this address." : "Inventory is empty."}</td></tr></tbody>`;
-  return [...groups.values()].sort((a,b) => a.label.localeCompare(b.label, undefined, { numeric: true })).map(({label, items}) =>
-    `<tbody><tr class="portal-inventory-group"><th scope="rowgroup" colspan="7">${escapeHtml(label)}</th></tr>
-      ${items.sort((a,b) => a.product_name.localeCompare(b.product_name)).map(s => `<tr><td data-label="1NT-ID">${escapeHtml(s.public_ref)}</td><td data-label="Product">${escapeHtml(s.product_name)}</td><td data-label="${settingsText("Product 1NT-ID", "Tuotteen 1NT-ID")}">${escapeHtml(s.product_ref || state.products.find(product => product.id === s.product_id)?.public_id)}</td><td data-label="Quantity">${escapeHtml(s.current_quantity)} ${escapeHtml(s.quantity_unit)}</td><td data-label="Weight">${escapeHtml(s.measured_weight)} ${escapeHtml(s.weight_unit)}</td><td data-label="Location">${escapeHtml(stockItemLocation(s))}</td><td data-label="Details"><button type="button" class="table-action" data-open-pdb-record="${s.id}">Open</button> <button type="button" class="table-action" data-edit-stock="${s.id}">Edit</button></td></tr>`).join("")}</tbody>`).join("");
-}
-
 function renderPrvexInventory() {
   const locations = new Map(state.stockLocations.map(location => [location.id, location]));
   const items = state.stock.filter(item => !state.prvexAddress ||
     String(locations.get(item.stock_location_id)?.address_id) === state.prvexAddress);
   const selected = state.stock.find(item => item.id === state.selectedStockId);
-  if (selected) return `<section class="panel prvex-list-panel" data-stock-summary="${selected.id}">${productHeading(selected)}<small>${escapeHtml(selected.public_ref)}</small><dl class="prvex-facts"><dt>Quantity</dt><dd>${escapeHtml(selected.current_quantity)} ${escapeHtml(selected.quantity_unit || "")}</dd><dt>${selected.expiry_estimated ? "Estimated expiry date" : "Expiry date"}</dt><dd>${escapeHtml(selected.expiry_date || "—")}</dd><dt>Measured weight</dt><dd>${escapeHtml(selected.measured_weight)} ${escapeHtml(selected.weight_unit || "")}<small data-weight-change></small></dd>${selected.contents_weight != null ? `<dt>${settingsText("Remaining contents", "Sisältöä jäljellä")}</dt><dd>${escapeHtml(contentsWeight(selected))}</dd>` : ""}<dt>Location</dt><dd>${escapeHtml(stockItemLocation(selected) || "Not set")}</dd><dt>Manufacturer</dt><dd>${escapeHtml(selected.manufacturer)}</dd><dt>Expiration type</dt><dd>${expiryTypeLabel(selected)}</dd><dt>Condition</dt><dd>${escapeHtml(selected.condition_name || "Not set")}</dd><dt>Note</dt><dd>${escapeHtml(selected.note || "")}</dd>${stockIdentityFacts(selected).map(([label,value]) => `<dt>${label}</dt><dd>${escapeHtml(value)}</dd>`).join("")}<dt>Lifecycle status</dt><dd>${escapeHtml(stockStatuses.find(([id])=>id===Number(selected.status_id))?.[1] || "Unknown")}</dd></dl>
+  if (selected) return `<section class="panel prvex-list-panel" data-stock-summary="${selected.id}">${productHeading(selected)}<small>${escapeHtml(selected.public_ref)}</small><dl class="prvex-facts"><dt>Quantity</dt><dd>${escapeHtml(selected.current_quantity)} ${escapeHtml(quantityUnitLabel(selected.quantity_unit || ""))}</dd><dt>${selected.expiry_estimated ? "Estimated expiry date" : "Expiry date"}</dt><dd>${escapeHtml(selected.expiry_date || "—")}</dd>${selected.weight_tracking ? `<dt>Measured weight</dt><dd>${escapeHtml(selected.measured_weight)} ${escapeHtml(selected.weight_unit || "")}<small data-weight-change></small></dd>${selected.contents_weight != null ? `<dt>${settingsText("Remaining contents", "Sisältöä jäljellä")}</dt><dd>${escapeHtml(contentsWeight(selected))}</dd>` : ""}` : ""}<dt>Location</dt><dd>${escapeHtml(stockItemLocation(selected) || "Not set")}</dd><dt>Manufacturer</dt><dd>${escapeHtml(selected.manufacturer)}</dd><dt>Expiration type</dt><dd>${expiryTypeLabel(selected)}</dd><dt>Condition</dt><dd>${escapeHtml(selected.condition_name || "Not set")}</dd><dt>Note</dt><dd>${escapeHtml(selected.note || "")}</dd>${stockIdentityFacts(selected).map(([label,value]) => `<dt>${label}</dt><dd>${escapeHtml(value)}</dd>`).join("")}<dt>Lifecycle status</dt><dd>${escapeHtml(stockStatuses().find(([id])=>id===Number(selected.status_id))?.[1] || "Unknown")}</dd></dl>
     <div class="prvex-item-actions">
-      <button type="button" data-product-dialog="stock-weight-dialog">${settingsText("Update weight", "Päivitä paino")}</button>
+${selected.weight_tracking ? `      <button type="button" data-product-dialog="stock-weight-dialog">${settingsText("Update weight", "Päivitä paino")}</button>` : ""}
       <button type="button" data-product-dialog="stock-catalog-dialog">Data</button>
     </div>
-    <dialog id="stock-weight-dialog" class="station-price-dialog" aria-labelledby="stock-weight-title">
+${selected.weight_tracking ? `    <dialog id="stock-weight-dialog" class="station-price-dialog" aria-labelledby="stock-weight-title">
       <h2 id="stock-weight-title">${settingsText("Update weight", "Päivitä paino")}</h2>${weightForm(selected)}
       <details><summary>${settingsText("Weight history", "Painohistoria")}</summary><div data-weight-history></div></details>
       <form method="dialog"><button>${settingsText("Close", "Sulje")}</button></form>
     </dialog>
-    <dialog id="stock-catalog-dialog" class="station-price-dialog" aria-labelledby="stock-catalog-title">
+` : ""}    <dialog id="stock-catalog-dialog" class="station-price-dialog" aria-labelledby="stock-catalog-title">
       <h2 id="stock-catalog-title">${settingsText("Catalog data", "Katalogitiedot")}</h2>
       ${catalogFacts(state.products.find(product => product.id === selected.product_id))}
       <form method="dialog"><button>${settingsText("Close", "Sulje")}</button></form>
@@ -1771,8 +1954,8 @@ function renderPrvexInventory() {
   const renderRow = item => {
     const locationLabel = byCategory ? (state.prvexAddress ?
       locations.get(item.stock_location_id)?.name : stockItemLocation(item)) || "No stock location" : "";
-    const status = stockStatuses.find(([id]) => id === Number(item.status_id))?.[1] || "Unknown status";
-    return `<button class="prvex-compact-row" type="button" data-prvex-stock="${item.id}"><span class="compact-main"><strong>${escapeHtml(item.public_ref)} · ${escapeHtml(item.product_name)}</strong><small>${escapeHtml(locationLabel)} · ${escapeHtml(stockStatuses.find(([id])=>id===Number(item.status_id))?.[1] || "Unknown status")}</small></span><span>${escapeHtml(item.current_quantity)} ${escapeHtml(item.quantity_unit || "")}</span><span class="compact-arrow">›</span></button>`;
+    const status = stockStatuses().find(([id]) => id === Number(item.status_id))?.[1] || "Unknown status";
+    return `<button class="prvex-compact-row" type="button" data-prvex-stock="${item.id}"><span class="compact-main"><strong>${escapeHtml(item.public_ref)} · ${escapeHtml(item.product_name)}</strong><small>${escapeHtml(locationLabel)} · ${escapeHtml(stockStatuses().find(([id])=>id===Number(item.status_id))?.[1] || "Unknown status")}</small></span><span>${escapeHtml(item.current_quantity)} ${escapeHtml(quantityUnitLabel(item.quantity_unit || ""))}</span><span class="compact-arrow">›</span></button>`;
   };
   return `<section class="panel prvex-list-panel">
     <div class="prvex-list-heading"><h2>My inventory</h2></div>
@@ -1790,8 +1973,8 @@ function renderPrvexCatalog() {
   if (selected) {
     const prices = state.prices.filter(price => price.product_id === selected.id);
     const stock = state.stock.filter(item => item.product_id === selected.id);
-    const inventory = stock.map(item => `<button type="button" class="prvex-compact-row" data-product-stock="${item.id}"><strong>${escapeHtml(item.public_ref)}</strong><span>${escapeHtml(stockItemLocation(item))}</span><span>${escapeHtml(item.current_quantity)} ${escapeHtml(item.quantity_unit)}</span></button>`).join("");
-    return `<section class="panel prvex-list-panel"><div class="prvex-list-heading"><button class="prvex-back" id="prvex-back">← Back</button><span class="prvex-tag">1NT-ID ${escapeHtml(selected.public_id)}</span></div><h2>${escapeHtml(selected.name)}</h2><dl class="prvex-facts"><dt>Brand</dt><dd>${escapeHtml(selected.brand)}</dd>${structuredFacts(selected).map(([label, value]) => `<dt>${label}</dt><dd>${escapeHtml(value)}</dd>`).join("")}<dt>Identifier</dt><dd>${escapeHtml(visibleIdentifier(selected))}</dd><dt>Package</dt><dd>${escapeHtml(selected.qty_value)} ${escapeHtml(selected.unit_symbol)}</dd><dt>Made in</dt><dd>${escapeHtml(selected.made_in)}</dd><dt>Info</dt><dd>${escapeHtml(selected.info)}</dd><dt>Note</dt><dd>${escapeHtml(selected.note)}</dd></dl><div class="prvex-detail-actions"><button class="table-action" id="prvex-product-price" type="button">Price history</button><button type="button" class="table-action" data-prvex-action="stock-new">${settingsText("Add to inventory", "Lisää varastoon")}</button></div><h3>${settingsText("Inventory", "Varasto")} (${stock.length})</h3>${inventory || settingsText("No inventory items.", "Ei varastokappaleita.")}${prices.length ? `<h3>Recent prices</h3><div class="prvex-compact-list">${prices.map(price=>`<div class="prvex-compact-row"><span>${escapeHtml(state.locations.find(location=>String(location.id)===String(price.location_ref))?.name || price.location_ref || "No location")}</span><span>${escapeHtml(price.price)} ${escapeHtml(price.currency)}${price.price_per_l != null || price.price_per_kg != null ? ` · ${escapeHtml(historicalUnitPrice(price))}` : ""}</span><span>${escapeHtml(displayWallTime(price.price_date))}</span></div>`).join("")}</div>` : ""}</section>`;
+    const inventory = stock.map(item => `<button type="button" class="prvex-compact-row" data-product-stock="${item.id}"><strong>${escapeHtml(item.public_ref)}</strong><span>${escapeHtml(stockItemLocation(item))}</span><span>${escapeHtml(item.current_quantity)} ${escapeHtml(quantityUnitLabel(item.quantity_unit))}</span></button>`).join("");
+    return `<section class="panel prvex-list-panel"><div class="prvex-list-heading"><button class="prvex-back" id="prvex-back">← Back</button><span class="prvex-tag">1NT-ID ${escapeHtml(selected.public_id)}</span></div><h2>${escapeHtml(selected.name)}</h2><dl class="prvex-facts"><dt>Brand</dt><dd>${escapeHtml(selected.brand)}</dd>${structuredFacts(selected).map(([label, value]) => `<dt>${label}</dt><dd>${escapeHtml(value)}</dd>`).join("")}${identifierFacts(selected).map(([label, value]) => `<dt>${label}</dt><dd>${escapeHtml(value)}</dd>`).join("")}<dt>Package</dt><dd>${escapeHtml(selected.qty_value)} ${escapeHtml(quantityUnitLabel(selected.unit_symbol))}</dd><dt>Made in</dt><dd>${escapeHtml(selected.made_in)}</dd><dt>Info</dt><dd>${escapeHtml(selected.info)}</dd><dt>Note</dt><dd>${escapeHtml(selected.note)}</dd></dl><div class="prvex-detail-actions"><button class="table-action" id="prvex-product-price" type="button">Price history</button><button type="button" class="table-action" data-prvex-action="stock-new">${settingsText("Add to inventory", "Lisää varastoon")}</button></div><h3>${settingsText("Inventory", "Varasto")} (${stock.length})</h3>${inventory || settingsText("No inventory items.", "Ei varastokappaleita.")}${prices.length ? `<h3>Recent prices</h3><div class="prvex-compact-list">${prices.map(price=>`<div class="prvex-compact-row"><span>${escapeHtml(state.locations.find(location=>String(location.id)===String(price.location_ref))?.name || price.location_ref || "No location")}</span><span>${escapeHtml(price.price)} ${escapeHtml(price.currency)}${price.price_per_l != null || price.price_per_kg != null ? ` · ${escapeHtml(historicalUnitPrice(price))}` : ""}</span><span>${escapeHtml(displayWallTime(price.price_date))}</span></div>`).join("")}</div>` : ""}</section>`;
   }
   const renderRow = product => `<button class="prvex-compact-row catalog-row" type="button" data-prvex-product="${product.id}"><span class="compact-main"><strong>${escapeHtml(product.name)}</strong><small>${escapeHtml(product.brand || "")} · ${escapeHtml(categoryLabels(product))}</small></span><span>${escapeHtml(visibleIdentifier(product) || product.public_id)}</span><span class="compact-arrow">›</span></button>`;
   return `<section class="panel prvex-list-panel">
@@ -1821,7 +2004,7 @@ function wirePrvexSettings() {
 
 function renderPrvexOverview() {
   const query = state.prvexQuery.trim().toLocaleLowerCase();
-  const products = query && !state.scannedProduct ? state.products.filter(p => [p.name, p.brand, categoryLabels(p), p.identifier, p.public_id].some(v => String(v || "").toLocaleLowerCase().includes(query))) : [];
+  const products = query && !state.scannedProduct ? state.products.filter(p => [p.name, p.brand, categoryLabels(p), ...productCodes(p), p.public_id].some(v => String(v || "").toLocaleLowerCase().includes(query))) : [];
   const selected = state.products.find(p => p.id === state.selectedPrvexProductId);
   if (selected) return renderPrvexCatalog();
   if (query) return `<section class="prvex-view"><div class="prvex-form-heading"><button class="prvex-back" id="prvex-back">← Home</button><div><span class="prvex-tag">SEARCH RESULTS</span><h2>${escapeHtml(state.prvexQuery)}</h2></div></div><div class="prvex-results">${products.map(p => `<button type="button" class="prvex-result" data-prvex-product="${p.id}"><span class="prvex-result-icon">${escapeHtml((p.name || "?").slice(0,1).toUpperCase())}</span><span><strong>${escapeHtml(p.name)}</strong><small>${escapeHtml(p.brand || categoryLabels(p) || "Product")} · ${escapeHtml(visibleIdentifier(p) || p.public_id)}</small></span><b>›</b></button>`).join("") || `<div class="prvex-empty">${settingsText("No matching product was found.", "Tuotetta ei löytynyt.")}${state.scannedProduct ? `<button type="button" class="table-action" data-prvex-action="create-scanned">${settingsText("Add to catalog", "Lisää katalogiin")}</button>` : ""}</div>`}</div></section>`;
@@ -1830,10 +2013,6 @@ function renderPrvexOverview() {
     <section class="prvex-action-section"><h2><i class="section-navy"></i>Inventory // My stock & lifecycle</h2><div class="prvex-tile-grid">${tile("Open product", "Select an inventory item", "INV", "tile-blue", "open-item", "▣")}${tile("Open inventory", "Location, quantity and status", "INV", "tile-navy", "inventory", "◫")}${tile("Price history", "Record a price", "CAT", "tile-navy", "prices", "€")}${tile("Add to inventory", "Record a new stock item", "INV", "tile-green", "stock-new", "+")}</div></section>
     <section class="prvex-action-section"><h2><i class="section-gray"></i>Category // Product catalog</h2><div class="prvex-tile-grid">${tile("Open catalog", "Open or edit a product", "CAT", "tile-gray", "catalog", "▣")}${tile("Create product", "Add a new catalog record", "CAT", "tile-gray", "new-product", "+")}</div></section>
   </section>`;
-}
-
-function productDenseTable() {
-  return `<table class="dense-data-table product-list"><thead><tr><th>1NT-ID</th><th>Name</th><th>Brand</th><th>Category</th><th>Identifier</th><th>Quantity</th><th>Details</th></tr></thead><tbody>${state.products.map(p=>`<tr><td data-label="1NT-ID">${escapeHtml(p.public_id)}</td><td data-label="Product">${escapeHtml(p.name)}</td><td data-label="Brand">${escapeHtml(p.brand)}</td><td data-label="Category">${escapeHtml(categoryLabels(p))}</td><td data-label="Identifier">${escapeHtml(visibleIdentifier(p))}</td><td data-label="Quantity">${escapeHtml(p.qty_value)} ${escapeHtml(p.unit_symbol)}</td><td data-label="Details"><button type="button" class="table-action" data-open-pdb-record="${p.id}">Open</button></td></tr>`).join("")||"<tr><td colspan=7>Catalog is empty.</td></tr>"}</tbody></table>`;
 }
 
 function productHeading(record) {
@@ -1849,7 +2028,7 @@ const gramsPerUnit = { mg: 0.001, g: 1, kg: 1000, lb: 453.59237, lbs: 453.59237,
 function convertPackageWeight(value, source, target) {
   if (source === target) return Number(value);
   if (!Object.hasOwn(gramsPerUnit, source) || !Object.hasOwn(gramsPerUnit, target)) {
-    throw new Error("Choose a supported weight unit.");
+    throw new Error(settingsText("Choose a supported weight unit.", "Valitse tuettu painoyksikkö."));
   }
   return Number((Number(value) * gramsPerUnit[source] / gramsPerUnit[target]).toFixed(3));
 }
@@ -1875,7 +2054,8 @@ function weightChange(current, previous) {
 }
 
 async function loadProductWeights(summary) {
-  const history = summary.querySelector("[data-weight-history]");
+  const history = summary?.querySelector("[data-weight-history]");
+  if (!history) return;
   const change = summary.querySelector("[data-weight-change]");
   const t = settingsText;
   try {
@@ -1895,6 +2075,7 @@ function weightHint(record) {
 }
 
 function weightForm(record) {
+  if (!record.weight_tracking) return "";
   return `<form class="weight-form" data-stock-id="${record.id}"><label>Weight<input name="measured_weight" placeholder="${escapeHtml(weightHint(record))}" required></label><input type="hidden" name="weight_unit" value="${escapeHtml(record.weight_unit || "g")}"><label>Note<input name="note"></label><button>Save weight</button></form>`;
 }
 
@@ -1903,33 +2084,37 @@ function renderPdbRecord(record) {
   const name = inventory ? record.product_name : record.name;
   const fields = inventory ? [
     ["Product 1NT-ID", record.product_ref || state.products.find(product => product.id === record.product_id)?.public_id],
-    ["Quantity", [record.current_quantity, record.quantity_unit].filter(value => value != null).join(" ")],
+    ["Quantity", [record.current_quantity, quantityUnitLabel(record.quantity_unit)].filter(value => value != null && value !== "").join(" ")],
     [record.expiry_estimated ? "Estimated expiry date" : "Expiry date", record.expiry_date],
+    ...(record.weight_tracking ? [
     ["Weight", [record.measured_weight, record.weight_unit].filter(value => value != null).join(" ")],
     ...(record.tare_weight != null ? [[settingsText("Empty package weight", "Pakkauksen tyhjäpaino"), `${record.tare_weight} ${record.weight_unit || ""}`]] : []),
     ...(record.contents_weight != null ? [[settingsText("Remaining contents", "Sisältöä jäljellä"), contentsWeight(record)]] : []),
+    ] : []),
     ["Location", stockItemLocation(record)],
-    ["Status", stockStatuses.find(([id]) => id === record.status_id)?.[1]],
+    ["Status", stockStatuses().find(([id]) => id === record.status_id)?.[1]],
     ["Manufacturer", record.manufacturer], ["Condition", record.condition_name],
     ["Expiration type", expiryTypeLabel(record)], ...stockIdentityFacts(record),
   ] : [
     ["1NT-ID", record.public_id], ["Brand", record.brand], ...structuredFacts(record),
-    ["Identifier", visibleIdentifier(record)], ["Identifier type", record.identifier_type],
-    ["Package", [record.qty_value, record.unit_symbol].filter(value => value != null).join(" ")],
+    ...identifierFacts(record),
+    ["Package", [record.qty_value, quantityUnitLabel(record.unit_symbol)].filter(value => value != null && value !== "").join(" ")],
     ["Made in", record.made_in], ["Budget 1NT-ID", record.default_budget_ref],
     ["Default manufacturer", record.default_manufacturer],
+    ...(record.weight_tracking ? [
     ["Packaged weight", weightHint({measured_weight: record.extra_data?.gross_weight, weight_unit: record.extra_data?.gross_weight_unit})],
     ["Empty package weight", weightHint({measured_weight: record.extra_data?.tare_weight, weight_unit: record.extra_data?.gross_weight_unit})],
+    ] : []),
     ["Raw material origins", record.extra_data?.raw_material_countries?.join(", ")],
   ];
   fields.push(["Info", record.info], ["Note", record.note]);
   const facts = fields.map(([label, value]) => `<dt>${label}</dt><dd>${escapeHtml(value ?? "-")}${inventory && label === "Weight" ? '<small data-weight-change></small>' : ""}</dd>`).join("");
   if (inventory) {
     const product = state.products.find(row => row.id === record.product_id);
-    const panels = ["Data", "Update weight", "Change location", "Weight history", "Location history", settingsText("Status history", "Tilahistoria")];
+    const panels = ["Data", record.weight_tracking && "Update weight", "Change location", record.weight_tracking && "Weight history", "Location history", settingsText("Status history", "Tilahistoria")];
     return `<section class="product-workspace" data-stock-summary="${record.id}"><aside class="panel">${productHeading(record)}<small>${escapeHtml(record.public_ref)}</small><dl class="prvex-facts">${facts}</dl>
-      <div class="history-choices product-choices">${panels.map((label,i) => `<button data-stock-panel="${i}" aria-pressed="${i===0}">${label}</button>`).join("")}</div></aside>
-      <section class="panel" aria-live="polite">${panels.map((label,i) => `<section data-stock-pane="${i}" ${i ? "hidden" : ""}><h2>${label}</h2>${[
+      <div class="history-choices product-choices">${panels.map((label,i) => !label ? "" : `<button data-stock-panel="${i}" aria-pressed="${i===0}">${label}</button>`).join("")}</div></aside>
+      <section class="panel" aria-live="polite">${panels.map((label,i) => !label ? "" : `<section data-stock-pane="${i}" ${i ? "hidden" : ""}><h2>${label}</h2>${[
         `<dl class="prvex-facts">${[["Catalog ID", product?.public_id],["Brand", product?.brand],["Identifier", product && visibleIdentifier(product)],["Made in", record.made_in],["Raw material origins", record.raw_material_countries?.join(", ")],["Info", product?.info]].map(([key,value]) => `<dt>${key}</dt><dd>${escapeHtml(value || "—")}</dd>`).join("")}</dl>`,
         weightForm(record), stockLocationForm(record), '<div data-weight-history></div>', "", ""
       ][i]}</section>`).join("")}</section></section>`;
@@ -1949,13 +2134,14 @@ function productTable() {
   return `<table class="data-table responsive-data-table"><thead><tr><th>1NT-ID</th><th>Name</th><th>Brand</th><th>Category</th><th>Identifier</th><th></th></tr></thead><tbody>
     ${state.products.map((product) => `<tr>
       <td data-label="1NT-ID">${escapeHtml(product.public_id)}</td><td data-label="Name">${escapeHtml(product.name)}</td><td data-label="Brand">${escapeHtml(product.brand)}</td><td data-label="Category">${escapeHtml(categoryLabels(product))}</td><td data-label="Identifier">${escapeHtml(visibleIdentifier(product))}</td>
-      <td data-label="Details"><details class="row-details"><summary>Open</summary><div><p><b>Quantity:</b> ${escapeHtml(product.qty_value)} ${escapeHtml(product.unit_symbol)}</p><p><b>Identifier type:</b> ${escapeHtml(product.identifier_type)}</p><p><b>Made in:</b> ${escapeHtml(product.made_in)}</p><p><b>${settingsText("Budget 1NT-ID", "Budjetin 1NT-ID")}</b> ${escapeHtml(product.default_budget_ref)}</p><p><b>Info:</b> ${escapeHtml(product.info)}</p><p><b>Note:</b> ${escapeHtml(product.note)}</p><p><b>Extra data:</b> ${escapeHtml(product.extra_data ? JSON.stringify(product.extra_data) : "")}</p><button class="table-action" data-edit-product="${product.id}">Edit</button> <button class="table-action danger-action" data-delete-product="${product.id}">Delete</button></div></details></td>
+      <td data-label="Details"><details class="row-details"><summary>Open</summary><div><p><b>Quantity:</b> ${escapeHtml(product.qty_value)} ${escapeHtml(quantityUnitLabel(product.unit_symbol))}</p>${product.identifiers.map(item => `<p><b>${escapeHtml(item.identifier_type)}:</b> ${escapeHtml(item.identifier)}</p>`).join("")}<p><b>Made in:</b> ${escapeHtml(product.made_in)}</p><p><b>${settingsText("Budget 1NT-ID", "Budjetin 1NT-ID")}</b> ${escapeHtml(product.default_budget_ref)}</p><p><b>Info:</b> ${escapeHtml(product.info)}</p><p><b>Note:</b> ${escapeHtml(product.note)}</p><p><b>Extra data:</b> ${escapeHtml(product.extra_data ? JSON.stringify(product.extra_data) : "")}</p><button class="table-action" data-edit-product="${product.id}">Edit</button> <button class="table-action danger-action" data-delete-product="${product.id}">Delete</button></div></details></td>
     </tr>`).join("") || `<tr><td colspan="6">No products yet.</td></tr>`}
   </tbody></table>`;
 }
 
 function stockTable() {
-  return `<table class="data-table"><thead><tr><th>1NT-ID</th><th>Product</th><th>Quantity</th><th>Weight</th><th>Location</th><th>Details</th></tr></thead><tbody>${state.stock.map(s=>`<tr><td>${escapeHtml(s.public_ref)}</td><td>${escapeHtml(s.product_name)}</td><td>${escapeHtml(s.current_quantity)} ${escapeHtml(s.quantity_unit)}</td><td>${escapeHtml(s.measured_weight)} ${escapeHtml(s.weight_unit)}</td><td>${escapeHtml(stockItemLocation(s))}</td><td><details><summary>Open</summary><div><p>${escapeHtml(s.info)}</p><p>${escapeHtml(s.note)}</p>${weightForm(s)}${stockLocationForm(s)}</div></details></td></tr>`).join("")||"<tr><td colspan=6>Inventory is empty.</td></tr>"}</tbody></table>`;
+  const weights = state.stock.some(item => item.weight_tracking);
+  return `<table class="data-table"><thead><tr><th>1NT-ID</th><th>Product</th><th>Quantity</th>${weights ? "<th>Weight</th>" : ""}<th>Location</th><th>Details</th></tr></thead><tbody>${state.stock.map(s=>`<tr><td>${escapeHtml(s.public_ref)}</td><td>${escapeHtml(s.product_name)}</td><td>${escapeHtml(s.current_quantity)} ${escapeHtml(quantityUnitLabel(s.quantity_unit))}</td>${weights ? `<td>${s.weight_tracking ? escapeHtml([s.measured_weight, s.weight_unit].join(" ")) : ""}</td>` : ""}<td>${escapeHtml(stockItemLocation(s))}</td><td><details><summary>Open</summary><div><p>${escapeHtml(s.info)}</p><p>${escapeHtml(s.note)}</p>${weightForm(s)}${stockLocationForm(s)}</div></details></td></tr>`).join("")||"<tr><td colspan=6>Inventory is empty.</td></tr>"}</tbody></table>`;
 }
 
 function wireProductRows() {
@@ -1977,7 +2163,11 @@ function wireProductForm() {
   const editor = document.querySelector("#product-form");
   const product = state.products.find(row => row.id === Number(editor.elements.id.value));
   const readCategories = bindCatalogCategories(editor, product);
-  const readDetails = bindCatalogDetails(editor);
+  const tracking = editor.elements.weight_tracking;
+  tracking.onchange = () => showWeightFields(editor, tracking.checked);
+  tracking.onchange();
+  const readDetails = bindCatalogDetails(editor, product);
+  const readIdentifiers = bindIdentifiers(editor);
   selectOrigins(editor, product?.extra_data?.raw_material_countries);
   loadCountries(editor);
   document.querySelector("#product-form").addEventListener("submit", async (event) => {
@@ -1989,9 +2179,16 @@ function wireProductForm() {
     try {
       readCategories(payload);
       readDetails(payload);
+      payload.identifiers = readIdentifiers();
     } catch (error) { showNotice(error.message, "error"); return; }
-    payload.default_shelf_life_days = payload.default_shelf_life_days ? Number(payload.default_shelf_life_days) : null;
-    payload.extra_data = { ...product?.extra_data, gross_weight: payload.gross_weight ? Number(payload.gross_weight) : null, gross_weight_unit: payload.gross_weight_unit, tare_weight: payload.tare_weight === "" ? null : Number(payload.tare_weight) };
+    if ("default_shelf_life_days" in payload) payload.default_shelf_life_days = payload.default_shelf_life_days ? Number(payload.default_shelf_life_days) : null;
+    payload.weight_tracking = tracking.checked;
+    payload.extra_data = {...product?.extra_data};
+    if (tracking.checked) Object.assign(payload.extra_data, {
+      gross_weight: payload.gross_weight ? Number(payload.gross_weight) : null,
+      gross_weight_unit: payload.gross_weight_unit,
+      tare_weight: payload.tare_weight === "" ? null : Number(payload.tare_weight)
+    });
     delete payload.tare_weight;
     payload.extra_data.raw_material_countries = form.getAll("raw_origins");
     delete payload.gross_weight;
@@ -2010,8 +2207,8 @@ function wireProductForm() {
         state.scannedProduct = null;
       }
       state.editingProductId = null; state.productEditorOpen = false; state.productsSettings = state.view !== "products" || state.selectedPdbRecordId === null;
-      await loadAll(); showNotice("Product saved.", "success");
-    } catch (error) { showNotice(`Product could not be saved: ${error.message}`, "error"); }
+      await loadAll(); showNotice(settingsText("Product saved.", "Tuote tallennettu."), "success");
+    } catch (error) { showNotice(settingsText("Product could not be saved. ", "Tuotteen tallennus epäonnistui. ") + productFormError(error), "error"); }
   });
 }
 
@@ -2515,12 +2712,7 @@ function renderFleetFuelLog() {
   const { headings, rows } = fleetFuelTableData(state.fuelRecords);
   contentGrid.innerHTML = `<section class="panel fleet-list-view">
     <div class="fleet-list-heading"><h2>All refuelings</h2></div>
-    <div class="table-summary"><span id="fuel-row-count">${rows.length} records</span></div>
-    <div class="fleet-table-scroll"><table class="dense-data-table filter-grid"><thead>
-      <tr class="column-filter-row">${headings.map((label, index) => `<th><input type="search" data-column-filter="${index}" placeholder="Filter…" aria-label="Filter ${label}"></th>`).join("")}</tr>
-      <tr>${headings.map(label => `<th scope="col">${label}</th>`).join("")}</tr></thead>
-      <tbody>${rows.join("") || `<tr><td colspan="${headings.length}">No refueling records yet.</td></tr>`}</tbody>
-    </table></div>
+    ${filterGrid(headings, rows, "No refueling records yet.")}
   </section>`;
   wireColumnFilters();
 }
@@ -2555,7 +2747,7 @@ function renderFleetLogForm(fuel) {
         </div>
         <div class="fuel-form-row fuel-form-amounts">
           <label><span>${t("Quantity", "Määrä")} (<span data-quantity-unit>l</span>)</span><input name="quantity" id="fuel-quantity" type="number" min="0" step="0.001" required></label>
-          <label><span>${t("Total price", "Kokonaishinta")}</span><input name="total_price" id="fuel-total-price" type="number" min="0" step="0.01" required></label>
+          <label><span>${t("Total price", "Kokonaishinta")}</span><input name="total_price" id="fuel-total-price" type="number" step="0.01" required></label>
           <label>${t("Consumption", "Kulutus")} (l/100km)<input name="reported_consumption_l_per_100km" type="number" min="0" step="0.001"></label>
           ${fleetCostInput(null, costUnit)}
         </div>
@@ -2601,9 +2793,9 @@ function renderFleetLogForm(fuel) {
     const unit = state.fleetLookups["energy-sources"].find(row => row.id === sourceId)?.unit || "l";
     form.querySelector("[data-quantity-unit]").textContent = unit;
     const quantity = form.elements.quantity.valueAsNumber;
-    const total = form.elements.total_price.valueAsNumber;
+    const total = Math.abs(form.elements.total_price.valueAsNumber);
     const currency = form.elements.currency.value.trim().toUpperCase() || state.preferences.default_currency || "EUR";
-    form.querySelector("[data-unit-price]").value = quantity > 0 && Number.isFinite(total) && total >= 0
+    form.querySelector("[data-unit-price]").value = quantity > 0 && Number.isFinite(total)
       ? `${unitPriceFormat.format(total / quantity)} ${currency}/${unit}` : "—";
 
   }
@@ -2863,37 +3055,51 @@ function renderFleet() {
 
 let nextFilterToggleId = 1;
 
-function wireColumnFilters() {
-  const table = document.querySelector(".filter-grid");
+function filterGrid(headings, rows, emptyMessage) {
+  const filter = settingsText("Filter", "Suodata");
+  const count = rows.length === 1 ? settingsText("1 record", "1 rivi") : settingsText(`${rows.length} records`, `${rows.length} riviä`);
+  return `<div class="table-summary"><span data-row-count role="status">${count}</span></div>
+    <div class="fleet-table-scroll"><table class="dense-data-table filter-grid"><thead>
+      <tr class="column-filter-row">${headings.map((label, index) => `<th><input type="search" data-column-filter="${index}" placeholder="${escapeHtml(label)}" aria-label="${filter} ${escapeHtml(label)}"></th>`).join("")}</tr>
+      <tr>${headings.map(label => `<th scope="col">${escapeHtml(label)}</th>`).join("")}</tr></thead>
+      <tbody>${rows.join("") || `<tr><td colspan="${headings.length}">${escapeHtml(emptyMessage)}</td></tr>`}</tbody>
+    </table></div>`;
+}
+
+function wireColumnFilters(root = contentGrid) {
+  const table = root.querySelector(".filter-grid");
   if (!table) return;
   const filterRow = table.tHead.querySelector(".column-filter-row");
   installFilterToggle(table, filterRow);
   const filters = [...table.querySelectorAll("[data-column-filter]")];
-  const rows = [...table.tBodies[0].rows].filter(row => row.cells.length > 1);
-  const count = document.querySelector("#fuel-row-count");
+  const count = root.querySelector("[data-row-count]");
   const apply = () => {
+    const rows = [...table.tBodies[0].rows].filter(row => row.cells.length > 1);
     let visible = 0;
+    const active = filters.filter(input => input.value.trim());
     rows.forEach(row => {
-      const matches = filters.every(input => !input.value.trim() || matchesTableFilter(row.cells[Number(input.dataset.columnFilter)]?.textContent || "", input.value));
+      const matches = active.every(input => {
+        const cell = row.cells[Number(input.dataset.columnFilter)];
+        return matchesTableFilter(cell.textContent, input.value, cell.dataset.filterDate);
+      });
       row.hidden = !matches;
       if (matches) visible++;
     });
-    if (count) count.textContent = `${visible} of ${rows.length} records`;
+    if (count) count.textContent = settingsText(`Rows shown ${visible} / ${rows.length}`, `Rivejä näkyvissä ${visible} / ${rows.length}`);
   };
   filters.forEach(input => input.addEventListener("input", apply));
+  return apply;
 }
 
-function matchesTableFilter(rawValue, rawQuery) {
+function matchesTableFilter(rawValue, rawQuery, isoDate) {
   const value = String(rawValue ?? "").trim();
   const query = String(rawQuery ?? "").trim();
   const compare = query.match(/^(>=|<=|>|<|=)\s*(-?\d+(?:[.,]\d+)?|\d{4}-\d{2}-\d{2})$/);
   if (compare) {
-    const leftDate = Date.parse(value);
-    const rightDate = Date.parse(compare[2]);
-    const left = Number(value.replace(/[^\d,.-]/g, "").replace(",", "."));
-    const right = Number(compare[2].replace(",", "."));
-    const a = Number.isFinite(leftDate) && /\d{4}-\d{2}-\d{2}/.test(compare[2]) ? leftDate : left;
-    const b = Number.isFinite(leftDate) && /\d{4}-\d{2}-\d{2}/.test(compare[2]) ? rightDate : right;
+    const dateQuery = /^\d{4}-\d{2}-\d{2}$/.test(compare[2]);
+    const number = value.replace(/[^\d,.-]/g, "").replace(",", ".");
+    const a = dateQuery ? Date.parse(isoDate ?? value) : Number(number || NaN);
+    const b = dateQuery ? Date.parse(compare[2]) : Number(compare[2].replace(",", "."));
     if (!Number.isFinite(a) || !Number.isFinite(b)) return false;
     return compare[1] === ">" ? a > b : compare[1] === ">=" ? a >= b : compare[1] === "<" ? a < b : compare[1] === "<=" ? a <= b : a === b;
   }
@@ -2940,7 +3146,6 @@ function installFilterToggle(table, filterRow) {
     button.type = "button";
     button.className = "table-filter-toggle";
     button.dataset.tableFilterToggle = table.dataset.filterToggleId;
-    button.textContent = "Show filters";
     table.parentElement.insertBefore(button, table);
   }
   if (!button.dataset.bound) {
@@ -2948,13 +3153,13 @@ function installFilterToggle(table, filterRow) {
     button.addEventListener("click", () => {
       filterRow.hidden = !filterRow.hidden;
       table.classList.toggle("filters-collapsed", filterRow.hidden);
-      button.textContent = filterRow.hidden ? "Show filters" : "Hide filters";
+      button.textContent = filterRow.hidden ? settingsText("Show filters", "Näytä suodattimet") : settingsText("Hide filters", "Piilota suodattimet");
       button.setAttribute("aria-expanded", String(!filterRow.hidden));
     });
   }
   filterRow.hidden = true;
   table.classList.add("filters-collapsed");
-  button.textContent = "Show filters";
+  button.textContent = settingsText("Show filters", "Näytä suodattimet");
   button.setAttribute("aria-expanded", "false");
 }
 
@@ -3070,6 +3275,11 @@ function resetVehicleForm() {
 
 function renderSettings() {
   const t = settingsText;
+  if (state.settingsMode === "addons") {
+    contentGrid.replaceChildren();
+    renderPluginTiles(true);
+    return;
+  }
   const selected = settingsSections.find(([id]) => id === state.settingsMode);
   if (!selected) {
     contentGrid.innerHTML = `<div class="settings-groups settings-section-menu"><section class="settings-group">
@@ -3094,12 +3304,14 @@ function renderSettings() {
   const groups = [
     [t("Registry", "Rekisterit"), [
       ["contacts", registryTitle("contacts")],
+      ["finance-accounts", registryTitle("finance-accounts")],
+      ["payment-cards", registryTitle("payment-cards")],
       ["addresses", registryTitle("addresses")],
       ["countries", registryTitle("countries")],
       ["postal-codes", registryTitle("postal-codes")],
       ["registry-types", registryTitle("registry-types")],
     ]],
-    [t("Preferences", "Käyttöliittymä"), [
+    [t("User preferences", "Käyttäjäkohtaiset asetukset"), [
       ["themes", t("Themes", "Teemat"), `
         <label class="settings-field">${t("Theme", "Teema")}
           <select id="theme-select"><option value="light">${t("Light", "Vaalea")}</option><option value="dark">${t("Dark", "Tumma")}</option></select>
@@ -3109,10 +3321,6 @@ function renderSettings() {
           <select id="language-select"><option value="en" lang="en">English</option><option value="fi" lang="fi">Suomi</option></select>
         </label>
         <p class="muted">${t("Applies to settings, the application menu and product classifications.", "Kielivalinta koskee asetuksia, sovellusvalikkoa ja tuoteluokittelua.")}</p>`],
-      ["scale", t("Interface scale", "Käyttöliittymän skaala"), `
-        <label class="settings-field">${t("Scale", "Skaala")}
-          <select data-preference="ui_scale">${[80, 90, 100, 110, 125, 150].map(value => `<option value="${value}">${value} %${value === 100 ? t(" (default)", " (oletus)") : ""}</option>`).join("")}</select>
-        </label>`],
       ["date-time-format", t("Date and time format", "Päivämäärän ja kellonajan esitystapa"), `
         <label class="settings-field">${t("Date", "Päivämäärä")}<select data-preference="date_format">
           <option value="dmy_dot">31.12.2026</option><option value="ymd_dash">2026-12-31</option><option value="mdy_slash">12/31/2026</option></select></label>
@@ -3162,6 +3370,7 @@ function renderSettings() {
       ["import", t("Data import", "Tietojen tuonti")],
     ]],
     [t("System", "Järjestelmä"), [
+      ["map-settings", t("Map", "Kartta"), '<div data-map-settings aria-live="polite"></div>' + mapInstallGuide()],
       ["system-info", t("System information", "Järjestelmätiedot"), facts([
         [t("Application", "Sovellus"), settings.app_name],
         [t("Environment", "Ympäristö"), settings.app_env],
@@ -3171,18 +3380,41 @@ function renderSettings() {
     ]],
   ];
   const registryModes = new Set(["contacts", "addresses", "countries", "postal-codes", "registry-types", "stock-locations", "main-classifications", "product-categories", "product-subcategories", "task-groups", "note-books"]);
+  registryModes.add("finance-accounts");
+  registryModes.add("payment-cards");
   const index = settingsSections.indexOf(selected);
   const visibleGroups = [groups[index]];
+  if (selected[0] === "preferences") {
+    visibleGroups.push([t("Browser preferences", "Selainkohtaiset asetukset"), [
+      ["display-mode", t("Display mode", "Näyttötila"), `
+        <label class="settings-field">${t("Display mode", "Näyttötila")}
+          <select data-browser-setting="mode">
+            <option value="auto">${t("Automatic", "Automaattinen")}</option>
+            <option value="desktop">${t("Desktop", "Työpöytä")}</option>
+            <option value="mobile">${t("Mobile", "Mobiili")}</option>
+          </select>
+        </label>
+        <p class="muted">${t("Automatic follows the window width. Desktop keeps Portal tabs visible.", "Automaattinen tila seuraa ikkunan leveyttä. Työpöytätilassa Portalin välilehdet pysyvät näkyvissä.")}</p>`],
+      ["scale", t("Interface scale", "Käyttöliittymän skaala"), `
+        <label class="settings-field">${t("Scale", "Skaala")}
+          <select data-browser-setting="scale">${browserDisplay.scales.map(value => `<option value="${value}">${value} %${value === 100 ? t(" (default)", " (oletus)") : ""}</option>`).join("")}</select>
+        </label>`],
+    ]]);
+  }
   if (selected[0] === "database") {
     const lookups = Object.keys(fleetRegistryLabels).map(kind => "fleet-" + kind);
     lookups.forEach(id => registryModes.add(id));
     visibleGroups.push(["Fleet", lookups.map(id => [id,registryTitle(id)])]);
+    const projectModes = ["project-groups", "project-classes"];
+    projectModes.forEach(id => registryModes.add(id));
+    visibleGroups.push([t("Projects", "Projektit"), projectModes.map(id => [id, registryTitle(id)])]);
   }
   contentGrid.innerHTML = `<div class="settings-groups settings-section-menu" lang="${profile.language || "en"}">
     ${visibleGroups.map(([heading, items], part) => `
     <section class="settings-group settings-group-${part ? 2 : index + 1}">
       <h3>${heading}</h3>
       <div class="settings-tiles">${items.map(([id, label, content, description]) => {
+        if (id === "addons") return `<button type="button" class="settings-tile" data-open-addons><span>${label}</span><span>›</span></button>`;
         if (registryModes.has(id)) return `<a class="settings-tile" href="/settings/${id}" data-registry-view="${id}"><span>${label}</span><span class="settings-tile-arrow" aria-hidden="true">›</span></a>`;
         if (content === undefined) return `<div class="settings-tile settings-planned" ${description ? `title="${description}"` : ""}><span>${label}</span><small>${t("Planned", "Suunnitteilla")}</small></div>`;
         return `<button class="settings-tile" type="button" data-settings-toggle="${id}" aria-controls="setting-${id}" aria-expanded="${openItems.has(id)}"><span>${label}</span><span class="settings-tile-arrow" aria-hidden="true">⌄</span></button>`;
@@ -3210,6 +3442,7 @@ function renderSettings() {
   }
 
   contentGrid.querySelector("[data-settings-back]").onclick = () => workspaceBack("settings");
+  contentGrid.querySelector("[data-open-addons]")?.addEventListener("click", () => switchView("settings", "addons"));
   contentGrid.querySelectorAll("[data-registry-view]").forEach(link => {
     link.addEventListener("click", event => {
       if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
@@ -3223,6 +3456,7 @@ function renderSettings() {
     const id = tile.dataset.settingsToggle;
     const panel = contentGrid.querySelector(`#setting-${id}`);
     const loadIfNeeded = () => {
+      if (!panel.hidden && id === "map-settings") loadMapSettings(panel.querySelector("[data-map-settings]"));
       if (!panel.hidden && datasets[id] && !panel.querySelector(".settings-records").dataset.loaded) loadRecords(panel, id);
       if (!panel.hidden && id === "profile") loadContactChoices(panel.querySelector('[name="contact_id"]'), state.profile?.contact_id);
     };
@@ -3252,7 +3486,16 @@ function renderSettings() {
     }
   };
 
-  const defaults = { default_currency: "EUR", date_format: "dmy_dot", time_format: "24h", ui_scale: 100, time_zone: "UTC", fleet_consumption_unit: "l_per_100km", fleet_cost_unit: "cent_per_km" };
+  contentGrid.querySelectorAll("[data-browser-setting]").forEach(select => {
+    const key = select.dataset.browserSetting;
+    select.value = browserDisplay.get(key);
+    select.onchange = () => {
+      if (!browserDisplay.save(key, select.value)) {
+        showNotice(t("This setting only lasts until you reload the page.", "Asetus on voimassa vain sivun uudelleenlataukseen asti."), "error");
+      }
+    };
+  });
+  const defaults = { default_currency: "EUR", date_format: "dmy_dot", time_format: "24h", time_zone: "UTC", fleet_consumption_unit: "l_per_100km", fleet_cost_unit: "cent_per_km" };
   contentGrid.querySelectorAll("[data-preference]").forEach(select => {
     const key = select.dataset.preference;
     const savedValue = state.preferences[key] ?? defaults[key];
@@ -3260,7 +3503,7 @@ function renderSettings() {
     select.onchange = async () => {
       select.disabled = true;
       try {
-        const value = key === "ui_scale" ? Number(select.value) : select.value;
+        const value = select.value;
         const updated = await api("/api/auth/preferences", { method: "PUT", body: JSON.stringify({ [key]: value }) });
         state.preferences[key] = updated[key];
         applyInterfacePreferences();
@@ -3268,6 +3511,7 @@ function renderSettings() {
         if (key === "date_format" || key === "time_format") {
           for (const tab of state.openWorkspaces) {
             if (tab.view === "fleet" && ["fuel-prices", "fuel-log"].includes(tab.mode)) tab.content = null;
+            if (tab.view === "products" && tab.mode === "price-history") tab.content = null;
             tab.content?.querySelectorAll("[data-display-time]").forEach(node => {
               node.textContent = trackedTime(node.dataset.displayTime);
             });
@@ -3350,73 +3594,51 @@ async function refreshFleetVehicleList() {
   }
 }
 
+function releaseNotebooks(tabs) {
+  if (tabs.some(tab => tab.notebook?.pending()) &&
+      !confirm(settingsText("Close with unsaved notes?", "Suljetaanko tallentamattomat muistiinpanot?"))) return false;
+  for (const tab of tabs) {
+    tab.notebook?.dispose();
+    delete tab.notebook;
+  }
+  return true;
+}
+
+window.addEventListener("beforeunload", event => {
+  if (state.openWorkspaces.some(tab => tab.notebook?.pending())) {
+    event.preventDefault();
+    event.returnValue = true;
+  }
+});
+
 function refreshNotebookWorkspaces() {
-  state.openWorkspaces.filter(tab => tab.view === "notebook").forEach(tab => { tab.content = null; });
+  for (const tab of state.openWorkspaces) {
+    if (tab.view !== "notebook" || tab.notebook?.pending()) continue;
+    releaseNotebooks([tab]);
+    tab.content = null;
+  }
 }
 
 function renderNotebook(mode) {
-  const t = settingsText;
-  const [bookId, pageId] = mode === "books" ? [] : mode.split("/");
-  const path = notebookBooksPath + (bookId ? `/${bookId}` : "") + (pageId ? `/pages/${pageId}` : "");
-  contentGrid.innerHTML = `<section class="settings-groups notebook" lang="${t("en", "fi")}">
-    ${bookId ? `<div><button type="button" class="registry-button" data-notebook-open="${pageId ? bookId : "books"}">← ${pageId ? t("Book", "Kirja") : t("All notebooks", "Kaikki muistikirjat")}</button></div>` : ""}
-    <div data-notebook-result></div>
-    <p class="registry-status" role="status" hidden></p>
-    <button type="button" class="registry-button" data-notebook-retry hidden>${t("Retry", "Yritä uudelleen")}</button>
-  </section>`;
-  const root = contentGrid.querySelector(".notebook");
-  const result = root.querySelector("[data-notebook-result]");
-  const status = root.querySelector('[role="status"]');
-  const retry = root.querySelector("[data-notebook-retry]");
-
-  async function load() {
-    status.hidden = false;
-    status.textContent = t("Loading…", "Ladataan…");
-    retry.hidden = true;
-    try {
-      const data = await api(path);
-      if (pageId) {
-        result.innerHTML = `<section class="settings-group settings-group-3"><h3>${escapeHtml(data.title)}</h3>${renderNotebookPage(data)}</section>`;
-      } else {
-        const heading = bookId ? data.name : t("Notebooks", "Muistikirjat");
-        const entries = bookId ? data.pages : data;
-        const empty = bookId ? t("This notebook has no pages yet.", "Tässä muistikirjassa ei ole vielä sivuja.")
-          : t("Create a notebook under Settings → User → Manage Books.", "Luo muistikirja kohdassa Asetukset → Käyttäjä → Hallitse kirjoja.");
-        const tiles = entries.map(entry => {
-          const label = bookId ? entry.title : entry.name;
-          const description = bookId
-            ? (entry.page_type === "sheet" ? t("Spreadsheet", "Taulukko") : "Markdown")
-            : entry.description;
-          const target = bookId ? `${bookId}/${entry.id}` : entry.id;
-          return `<button type="button" class="settings-tile" data-notebook-open="${escapeHtml(target)}"><span>${escapeHtml(label)}</span>${description ? `<small>${escapeHtml(description)}</small>` : ""}<span class="settings-tile-arrow" aria-hidden="true">›</span></button>`;
-        }).join("");
-        result.innerHTML = `<section class="settings-group settings-group-3"><h3>${escapeHtml(heading)}</h3>
-          ${bookId && data.description ? `<p class="notebook-description">${escapeHtml(data.description)}</p>` : ""}
-          ${tiles ? `<div class="settings-tiles">${tiles}</div>` : `<p class="notebook-description muted">${empty}</p>`}
-        </section>`;
-      }
-      status.hidden = true;
-    } catch (error) {
-      status.textContent = error.status === 404 ? t("This notebook or page is no longer available.", "Muistikirja tai sivu ei ole enää saatavilla.")
-        : t("Could not load notebooks.", "Muistikirjoja ei voitu ladata.");
-      retry.hidden = error.status === 404;
-    }
+  const tab = state.openWorkspaces.find(item => item.id === state.activeWorkspaceId);
+  if (!tab.notebook) {
+    tab.notebook = createNotebook({
+      api, path: notebookBooksPath, mode, listOnly: /^\d+$/.test(mode), t: settingsText, renderSheet: renderNotebookSheet,
+      manageBooks: () => switchView("registry", "note-books", { registryReturnMode: "notebook" }),
+      onMode(next) {
+        tab.mode = next;
+        if (tab.id === state.activeWorkspaceId) {
+          state.notebookMode = next;
+          document.querySelector("#open-ositium").href = ositiumUrl(next);
+        }
+      },
+    });
   }
-
-  retry.onclick = load;
-  root.onclick = event => {
-    const button = event.target.closest("[data-notebook-open]");
-    if (!button) return;
-    switchView("notebook", button.dataset.notebookOpen, { addTab: false });
-    viewTitle.tabIndex = -1;
-    viewTitle.focus();
-  };
-  load();
+  if (contentGrid.firstChild !== tab.notebook.root) contentGrid.replaceChildren(tab.notebook.root);
 }
 
-function renderNotebookPage(page) {
+function renderNotebookSheet(page) {
   const t = settingsText;
-  if (page.page_type === "markdown") return `<pre class="notebook-markdown">${escapeHtml(page.content)}</pre>`;
   if (!page.columns.length) return `<p class="notebook-description muted">${t("This spreadsheet has no columns yet.", "Tässä taulukossa ei ole vielä sarakkeita.")}</p>`;
   const rows = page.rows.map(row => `<tr>${page.columns.map(column => {
     const value = Object.hasOwn(row.cells, column.col_key) ? row.cells[column.col_key] : null;
@@ -3429,7 +3651,8 @@ function renderNotebookPage(page) {
   </table></div>`;
 }
 
-function renderRegistry(mode) {
+function renderRegistry(mode, openId) {
+  if (["finance-accounts","payment-cards"].includes(mode)) return paymentRegistry(mode);
   const fleetKind = mode.startsWith("fleet-") ? mode.slice(6) : null;
   const models = fleetKind === "models";
   const returnMode = state.registryReturnMode;
@@ -3437,6 +3660,9 @@ function renderRegistry(mode) {
   const isProductClass = row => row.database_name === "products" && row.table_name === "products" && row.entity_name !== "product";
   const name = t("Name", "Nimi");
   const typeLabel = t("Type", "Tyyppi");
+  const projectClasses = mode === "project-classes";
+  const projectCategory = projectClasses || mode === "project-groups";
+  const projectStatuses = [t("Archived", "Arkistoitu"), t("Active", "Aktiivinen")];
   const showsTaskHistory = mode === "task-groups";
   const showsSubcategories = mode === "product-subcategories";
   const showsStockAddresses = mode === "stock-locations";
@@ -3444,7 +3670,10 @@ function renderRegistry(mode) {
   const addressLabel = t("Address", "Osoite");
   const withoutAddress = t("Without an address", "Ilman osoitetta");
   const unavailableAddress = t("Address unavailable", "Osoite ei ole käytettävissä");
-  const openLabel = mode === "contacts" || showsTaskHistory || showsStockAddresses || showsSubcategories ? t("Open", "Avaa") : t("Edit", "Muokkaa");
+  const managesBooks = mode === "note-books";
+  const hasSearchVisibility = managesBooks || showsAddressGroups || mode === "contacts";
+  const bookStatuses = { 1: t("1 – Active", "1 – Aktiivinen"), 4: t("4 – Deleted", "4 – Poistettu") };
+  const openLabel = managesBooks || mode === "contacts" || showsTaskHistory || showsStockAddresses || showsSubcategories ? t("Open", "Avaa") : t("Edit", "Muokkaa");
   const groupsLabel = t("Groups", "Ryhmät");
   const groupName = group => group.display_name || group.name;
   const addressFields = [
@@ -3454,6 +3683,8 @@ function renderRegistry(mode) {
     ["country", t("Country", "Maa"), 50],
     ["postcode", t("Postal code", "Postinumero"), 20],
     ["city", t("City", "Postitoimipaikka"), 100],
+    ["lat", t("Latitude", "Leveysaste"), 16],
+    ["lon", t("Longitude", "Pituusaste"), 16],
     ["type_id", typeLabel],
   ];
   const geographic = mode === "countries" || mode === "postal-codes";
@@ -3531,9 +3762,9 @@ function renderRegistry(mode) {
     },
     "note-books": {
       path: notebookBooksPath,
-      fields: [["name", name, 120], ["description", t("Description", "Kuvaus"), 255, "textarea"]],
+      fields: [["name", name, 120], ["description", t("Description", "Kuvaus"), 255, "textarea"], ["status_id", t("Status", "Tila")]],
+      columns: [["public_ref", "1NT-ID"], ["name", name], ["description", t("Description", "Kuvaus")], ["status_id", t("Status", "Tila")]],
       addLabel: t("Add notebook", "Lisää muistikirja"),
-      removeInList: true,
     },
   };
   if (fleetKind) {
@@ -3544,9 +3775,28 @@ function renderRegistry(mode) {
       columns: models ? [["brand_name", t("Brand", "Merkki")], ...fields] : fields,
       addLabel: t("Add", "Lisää")};
   }
+  if (projectCategory) {
+    const group = t("Project group", "Projektiryhmä");
+    const common = [["name", name, 150], ["description", t("Description", "Kuvaus"), 500, "textarea"],
+      ["sort_order", t("Sort order", "Järjestysnumero")], ["status_id", t("Status", "Tila")]];
+    definitions[mode] = {
+      path: projectClasses ? "/api/projects/classes" : "/api/projects/groups",
+      fields: projectClasses ? [["group_id", group], ...common] : common,
+      columns: projectClasses ? [["group_name", group], ...common] : common,
+      addLabel: projectClasses ? t("Add project class", "Lisää projektiluokka") : t("Add project group", "Lisää projektiryhmä"),
+    };
+  }
   const { path, fields, columns = fields, addLabel, removeInList, removeInEditor, usesTypes, readOnly, prepareRows } = definitions[mode];
   const compact = fleetKind || removeInEditor || showsStockAddresses || mode === "note-books";
   const control = ([key, label, maxLength, type]) => {
+    if (projectCategory && key === "status_id") return `<label class="settings-field">${label}<select name="status_id">
+      <option value="1">${projectStatuses[1]}</option><option value="0">${projectStatuses[0]}</option></select></label>`;
+    if (key === "sort_order") return `<label class="settings-field">${label}<input type="number" name="sort_order" min="0" max="2147483647" required></label>`;
+    if (key === "group_id") return `<label class="settings-field">${label}<select name="group_id" required></select></label>`;
+    if (managesBooks && key === "status_id") {
+      const options = Object.entries(bookStatuses).map(([id, text]) => `<option value="${id}">${text}</option>`).join("");
+      return `<label class="settings-field">${label}<select name="status_id" required>${options}</select></label>`;
+    }
     let input = `<input name="${key}" type="${type || "text"}" maxlength="${maxLength}" ${geographic || key === "name" || key === "display_name" || (fleetKind && key === "code") ? "required" : ""}>`;
     if (key === "kind" && mode === "contacts") input = '<select name="kind">' +
       ["", "person", "organization"].map(k => `<option value="${k}">${contactKindLabel(k)}</option>`).join("") + "</select>";
@@ -3564,12 +3814,13 @@ function renderRegistry(mode) {
     <section class="registry-workspace" data-registry-mode="${mode}" lang="${state.profile?.language || "en"}">
       <div data-registry-list class="${compact ? "registry-compact-list" : ""}">
         <div class="registry-toolbar">
-          <a class="registry-button" href="${returnMode === "manage" ? "/portal" : returnMode ? "/pdb" : "/settings"}" data-registry-back>${t("Back", "Takaisin")}</a>
+          <a class="registry-button" href="${returnMode === "notebook" ? "/notebook" : returnMode === "manage" ? "/portal" : returnMode ? "/pdb" : "/settings"}" data-registry-back>${t("Back", "Takaisin")}</a>
           ${models ? `<label class="registry-address-filter">${t("Brand", "Merkki")}<select data-brand-filter></select></label>` : ""}
           ${showsStockAddresses ? `<label class="registry-address-filter"><span>${addressLabel}</span><select data-address-filter>
             <option value="all">${t("All addresses", "Kaikki osoitteet")}</option><option value="unassigned">${withoutAddress}</option>
           </select></label>` : ""}
           <label class="registry-filter"><span class="visually-hidden">${t("Filter records", "Suodata tietueita")}</span><input type="search" placeholder="${showsStockAddresses ? t("Find a stock location…", "Hae varastopaikkaa…") : t("Filter records…", "Suodata tietueita…")}"></label>
+          ${showsAddressGroups && state.profile?.role === "admin" ? `<button type="button" class="registry-button" data-missing-coordinates disabled>${t("Find missing coordinates", "Hae puuttuvat koordinaatit")}</button>` : ""}
           ${readOnly ? "" : `<button type="button" class="registry-button registry-primary" data-registry-add disabled>＋ ${addLabel}</button>`}
         </div>
         ${mode === "product-categories" ? `<h3>${t("Product prefix registry", "Tuotteille varatut etukoodit")}</h3>
@@ -3578,7 +3829,7 @@ function renderRegistry(mode) {
             <tbody data-product-prefixes></tbody></table></div>
           <h3>${t("Catalog categories", "Katalogin tuoteluokat")}</h3>` : ""}
         <div class="registry-scroll">
-          <table class="registry-table${fleetKind || usesTypes || showsStockAddresses || showsSubcategories || mode === "note-books" ? " registry-detail-table" : ""}" aria-label="${registryTitle(mode)}">
+          <table class="registry-table${projectCategory || fleetKind || usesTypes || showsStockAddresses || showsSubcategories || mode === "note-books" ? " registry-detail-table" : ""}" aria-label="${registryTitle(mode)}">
             <thead><tr>${columns.map(([, label]) => `<th scope="col">${label}</th>`).join("")}${readOnly ? "" : `<th scope="col" class="registry-actions">${t("Actions", "Toiminnot")}</th>`}</tr></thead>
             <tbody></tbody>
           </table>
@@ -3594,13 +3845,26 @@ function renderRegistry(mode) {
         <button type="submit">${t("Save", "Tallenna")}</button>
         <button type="button" data-dismiss>${t("Cancel", "Peruuta")}</button>
       </form></dialog>` : ""}
-      <form class="registry-editor" hidden>
+      <form class="registry-editor" ${showsAddressGroups ? 'spellcheck="false" autocomplete="off"' : ""} hidden>
         <h3></h3>
         ${mode === "contacts" ? `<div class="registry-fields contact-grid" data-contact-header>${[0,1,4,2,3].map(i => control(fields[i])).join("")}</div>
           <div data-contact-card></div>${control(fields[5])}
 ` :
           `<div class="registry-fields">${fields.map(control).join("")}</div>`}
-        ${showsAddressGroups ? `<fieldset class="registry-address-groups"><legend>${groupsLabel}</legend><div></div></fieldset>` : ""}
+        ${showsAddressGroups ? `<div class="address-lookup">
+          <button type="button" class="registry-button" data-coordinates>${t("Find coordinates", "Hae koordinaatit")}</button>
+          <small>${t("Local only · Finland", "Vain paikallinen haku · Suomi")} · © OpenStreetMap contributors · Geofabrik</small>
+          <div role="status" data-coordinate-status></div>
+          <div class="map-tools" data-coordinate-options></div>
+        </div><fieldset class="registry-address-groups"><legend>${groupsLabel}</legend><div></div></fieldset>` : ""}
+        ${hasSearchVisibility ? `<label class="registry-search-visibility">
+          <input type="checkbox" name="show_in_search" checked>
+          <span>${t("Show in search results", "Näytä hakutuloksissa")}
+            <small>${managesBooks
+              ? t("Applies to text and 1NT-ID searches for this notebook and all its pages.", "Koskee muistikirjan ja sen kaikkien sivujen teksti- ja 1NT-ID-hakuja.")
+              : t("Applies to text and 1NT-ID searches.", "Koskee sekä teksti- että 1NT-ID-hakua.")}</small>
+          </span>
+        </label>` : ""}
         <div class="registry-form-actions">
           <button type="submit" class="registry-button registry-primary">${t("Save", "Tallenna")}</button>
           <button type="button" class="registry-button" data-registry-cancel>${t("Back to list", "Takaisin luetteloon")}</button>
@@ -3637,6 +3901,7 @@ function renderRegistry(mode) {
   const status = root.querySelector(".registry-status");
   const retry = root.querySelector("[data-registry-retry]");
   const add = root.querySelector("[data-registry-add]");
+  const missingCoordinates = root.querySelector("[data-missing-coordinates]");
   const back = root.querySelector("[data-registry-back]");
   let records = [];
   let addresses = [];
@@ -3655,6 +3920,7 @@ function renderRegistry(mode) {
     const input = form.elements.country.value.trim().toLowerCase();
     return countryRows.find(row => [row.code, row.name_en, row.name_fi].some(value => value.toLowerCase() === input));
   }
+  const resetLookup = showsAddressGroups ? bindAddressLookup(form, selectedCountry) : null;
   function updateLocality(changed = false) {
     if (!showsAddressGroups) return;
     const country = selectedCountry();
@@ -3705,6 +3971,9 @@ function renderRegistry(mode) {
   }
 
   function cellValue(row, key) {
+    if (projectCategory && key === "status_id") return row.group_status === 0 && row.status_id === 1
+      ? t("Group archived", "Ryhmä arkistoitu") : projectStatuses[row.status_id];
+    if (managesBooks && key === "status_id") return bookStatuses[row.status_id] ?? row.status_id;
     if (mode === "contacts" && key === "kind") return contactKindLabel(row.kind);
     if (key === "public_ref" && (mode === "contacts" || mode === "addresses")) {
       const prefix = state.entityPrefixes?.get(mode === "contacts" ? "contact" : "location");
@@ -3754,17 +4023,19 @@ function renderRegistry(mode) {
     if (loading) return;
     loading = true;
     retry.hidden = true;
+    if (missingCoordinates) missingCoordinates.disabled = true;
     if (add) add.disabled = true;
     status.textContent = t("Loading…", "Ladataan…");
     try {
-      const [rows, types, addressRows, addressGroups, registryPrefixes, countries, postcodes] = await Promise.all([
-        api(fleetKind ? "/api/fleet/lookups" : path),
+      const [rows, types, addressRows, addressGroups, registryPrefixes, countries, postcodes, projectGroups] = await Promise.all([
+        api(fleetKind ? "/api/fleet/lookups" : managesBooks ? path + "?include_deleted=true" : path),
         usesTypes ? api(registryTypesPath) : [],
         showsStockAddresses || mode === "contacts" ? api("/api/settings/addresses") : [],
         showsAddressGroups ? api("/api/settings/address-groups") : [],
         productPrefixBody ? api("/api/settings/system-prefixes") : [],
         showsAddressGroups || mode === "contacts" || mode === "postal-codes" ? api("/api/settings/countries") : [],
         showsAddressGroups ? api("/api/settings/postal-codes") : [],
+        projectClasses ? api("/api/projects/groups") : [],
       ]);
       if (mode === "contacts") addresses = addressRows;
       countryRows = countries;
@@ -3782,7 +4053,7 @@ function renderRegistry(mode) {
       }
       if (fleetKind) state.fleetLookups = rows;
       if (models) brandFilter.innerHTML = fleetOptions(rows.brands, brandFilter.value, "id", t("Choose a brand", "Valitse merkki"));
-      groups = addressGroups;
+      groups = projectClasses ? projectGroups : addressGroups;
       if (showsStockAddresses) {
         state.stockLocations = rows;
         addresses = addressRows;
@@ -3810,6 +4081,7 @@ function renderRegistry(mode) {
       }
       drawRows();
       if (add) add.disabled = models && !brandFilter.value;
+      if (missingCoordinates) missingCoordinates.disabled = false;
     } catch {
       status.textContent = t("Could not load records.", "Tietueita ei voitu ladata.");
       retry.hidden = false;
@@ -3876,6 +4148,7 @@ function renderRegistry(mode) {
 
   let collectContact;
   function openEditor(record) {
+    resetLookup?.();
     editingId = record?.id ?? null;
     if (remove) remove.hidden = editingId === null || Boolean(record?.is_default);
     heading.textContent = record ? (showsTaskHistory ? record.name : `${t("Edit", "Muokkaa")} · ${record.localized || record.name}`) : addLabel;
@@ -3885,7 +4158,24 @@ function renderRegistry(mode) {
       const choices = state.productCategories.filter(row => row.id !== editingId && (row.parent_id == null || row.id === record?.parent_id));
       select.replaceChildren(select.options[0], ...choices.map(row => new Option(localizedLabel(row), row.id)));
     }
+    if (projectClasses) {
+      const choices = groups.filter(group => record ? group.id === record.group_id : group.status_id === 1);
+      const prompt = choices.length ? t("Select a group", "Valitse ryhmä") : t("Create or activate a group first", "Luo tai aktivoi ensin ryhmä");
+      form.elements.group_id.replaceChildren(new Option(prompt, ""), ...choices.map(group => new Option(group.name, group.id)));
+      form.elements.group_id.disabled = Boolean(record);
+    }
     for (const [key] of fields) form.elements[key].value = record?.[key] ?? (key === "unit" ? "l" : "");
+    if (projectCategory) {
+      form.elements.sort_order.value = record?.sort_order ?? 0;
+      form.elements.status_id.value = record?.status_id ?? 1;
+    }
+    if (hasSearchVisibility) form.elements.show_in_search.checked = record?.show_in_search ?? true;
+    if (managesBooks) {
+      const statusField = form.elements.status_id;
+      statusField.value = String(record?.status_id ?? 1);
+      statusField.disabled = !record;
+      statusField.closest("label").hidden = !record;
+    }
     if (showsSubcategories && record?.name_en && record.name_en !== record.name) {
       form.elements.name.value = record.name_en;
       form.elements.name_fi.value = record.name_fi || record.name;
@@ -3900,7 +4190,7 @@ function renderRegistry(mode) {
         form.querySelectorAll(".contact-value").forEach(node => node.remove());
         for (const input of form.querySelectorAll("input, select, textarea")) {
           input.disabled = reading;
-          if (reading) {
+          if (reading && input.name !== "show_in_search") {
             const value = document.createElement("span");
             value.className = "contact-value";
             const isDate = input.type === "date" || input.dataset.contactDate === "birthday";
@@ -3941,6 +4231,7 @@ function renderRegistry(mode) {
   }
 
   function closeEditor() {
+    resetLookup?.();
     historyRequest++;
     form.hidden = true;
     list.hidden = false;
@@ -3950,7 +4241,8 @@ function renderRegistry(mode) {
   back.onclick = event => {
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    if (returnMode === "manage") workspaceBack("fleet", "manage");
+    if (returnMode === "notebook") workspaceBack("notebook", "books");
+    else if (returnMode === "manage") workspaceBack("fleet", "manage");
     else if (returnMode) workspaceBack("products", returnMode);
     else workspaceBack("settings", ["contacts","addresses","countries","postal-codes","registry-types"].includes(mode) ? "registry" :
       ["task-groups","note-books"].includes(mode) ? "user" : "database");
@@ -3962,6 +4254,37 @@ function renderRegistry(mode) {
     loadRecords();
     return;
   }
+  if (missingCoordinates) missingCoordinates.onclick = async () => {
+    if (loading || add.disabled || missingCoordinates.disabled) return;
+    if (!window.confirm(t(
+      "Search all saved addresses locally, including those outside the filter? Unique verified matches will be saved only where both coordinates are missing.",
+      "Haetaanko koordinaatit paikallisesti kaikille tallennetuille osoitteille suodattimesta riippumatta? Vain yksiselitteiset, vahvistetut osumat tallennetaan, jos molemmat koordinaatit puuttuvat."
+    ))) return;
+    const token = state.accessToken;
+    missingCoordinates.disabled = add.disabled = true;
+    status.textContent = t("Looking up missing coordinates locally…", "Haetaan puuttuvia koordinaatteja paikallisesti…");
+    try {
+      const result = await api("/api/map/geocode/missing", {
+        method: "POST", mode: "same-origin", redirect: "error", cache: "no-store",
+      });
+      if (token !== state.accessToken) return;
+      await loadRecords();
+      if (token !== state.accessToken) return;
+      const summary = t(
+        `Checked ${result.checked} · Saved ${result.updated} · Skipped ${result.skipped}`,
+        `Tarkistettu ${result.checked} · Tallennettu ${result.updated} · Ohitettu ${result.skipped}`
+      );
+      status.textContent = retry.hidden ? summary : summary + " · " + status.textContent;
+    } catch (error) {
+      status.textContent = error.status === 403
+        ? t("Check administrator access and both switches in Settings → System → Map.",
+            "Tarkista ylläpitäjän oikeudet sekä kartan ja osoitehaun kytkimet kohdassa Asetukset → Järjestelmä → Kartta.")
+        : t("Could not verify the local lookup result. Reload the address list.",
+            "Paikallisen haun tulosta ei voitu varmistaa. Lataa osoitelista uudelleen.");
+      retry.hidden = false;
+      missingCoordinates.disabled = add.disabled = false;
+    }
+  };
   add.onclick = () => openEditor();
   if (brandFilter) brandFilter.onchange = () => { add.disabled = !brandFilter.value; drawRows(); };
   if (addressFilter) addressFilter.onchange = drawRows;
@@ -3970,6 +4293,7 @@ function renderRegistry(mode) {
     if (loading) registryRefreshPending = true;
     else loadRecords();
   }
+  if (projectClasses) root.addEventListener("projectgroupschanged", refreshRecords);
   if (models) root.addEventListener("fleetbrandchange", refreshRecords);
   if (usesTypes) root.addEventListener("registrytypeschanged", refreshRecords);
   if (showsStockAddresses) root.addEventListener("stockaddresseschanged", refreshRecords);
@@ -3984,6 +4308,8 @@ function renderRegistry(mode) {
 
   function errorText(error, fallback) {
     const labels = {
+      "This project category name is already in use.": t("This project category name is already in use.", "Tämä nimi on jo käytössä."),
+      "Activate the project group first.": t("Activate the project group first.", "Aktivoi ensin projektiryhmä."),
       "Add this country to the registry first.": t("Add this country to the registry first.", "Lisää maa ensin maarekisteriin."),
       "Add this postal code to the registry first.": t("Add this postal code to the registry first.", "Lisää postinumero ensin postinumerorekisteriin."),
       "This postal code already exists for this country.": t("This postal code already exists for this country.", "Tämä postinumero on jo rekisterissä tälle maalle."),
@@ -4003,12 +4329,28 @@ function renderRegistry(mode) {
     return labels[error.message] || fallback;
   }
   function setEditorBusy(busy) {
+    if (resetLookup) {
+      if (busy) resetLookup();
+      form.querySelector("[data-coordinates]").disabled = busy;
+    }
     submit.disabled = busy;
     cancel.disabled = busy;
     if (remove) remove.disabled = busy;
   }
 
   function refreshRelatedViews() {
+    if (mode === "project-groups") {
+      for (const tab of state.openWorkspaces) {
+        if (tab.mode === "project-classes") tab.content?.querySelector(".registry-workspace")?.dispatchEvent(new Event("projectgroupschanged"));
+      }
+    }
+    if (hasSearchVisibility) {
+      for (const tab of state.openWorkspaces) {
+        if (tab.view !== "search") continue;
+        tab.content = null;
+        if (state.splitView && state.secondaryWorkspaceId === tab.id) renderSplitPane();
+      }
+    }
     if (mode === "note-books") refreshNotebookWorkspaces();
     if (mode === "task-groups") {
       for (const tab of state.openWorkspaces) {
@@ -4094,6 +4436,20 @@ function renderRegistry(mode) {
     if (form.classList.contains("contact-reading") || submit.disabled || (add.disabled && editingId == null)) return;
     const formData = new FormData(form);
     const data = Object.fromEntries([...formData].map(([key, value]) => [key, value.trim() || null]));
+    if (projectCategory) {
+      data.status_id = Number(data.status_id);
+      data.sort_order = Number(data.sort_order);
+      if (projectClasses) data.group_id = Number(form.elements.group_id.value);
+    }
+    if (managesBooks && editingId != null) {
+      const original = records.find(row => row.id === editingId);
+      data.status_id = Number(data.status_id);
+      if (data.status_id === 4 && original.status_id !== 4 && !window.confirm(t(
+        `Mark “${original.name}” as deleted? Its pages will be hidden until you restore the notebook.`,
+        `Merkitäänkö ”${original.name}” poistetuksi? Sivut piilotetaan, kunnes palautat muistikirjan.`,
+      ))) return;
+      if (original.status_id === 1 && data.status_id === 1) delete data.status_id;
+    }
     if (showsSubcategories && editingId != null) {
       const old = records.find(row => row.id === editingId);
       if (old?.name_en) {
@@ -4107,8 +4463,25 @@ function renderRegistry(mode) {
       }
     }
     if (mode === "contacts") collectContact(data);
+    if (hasSearchVisibility) data.show_in_search = form.elements.show_in_search.checked;
     if (models) data.brand_id = records.find(row => row.id === editingId)?.brand_id ?? Number(brandFilter.value);
-    if (showsAddressGroups) data.group_ids = formData.getAll("group_ids").map(Number);
+    if (showsAddressGroups) {
+      data.group_ids = formData.getAll("group_ids").map(Number);
+      for (const [key, limit] of [["lat", 90], ["lon", 180]]) {
+        if (data[key] === null) continue;
+        const value = data[key].replace(",", ".");
+        if (!/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(value) || Math.abs(Number(value)) > limit) {
+          form.elements[key].focus();
+          status.textContent = t("Invalid coordinates.", "Tarkista koordinaatit.");
+          return;
+        }
+        data[key] = Number(value);
+      }
+      if ((data.lat === null) !== (data.lon === null)) {
+        status.textContent = t("Enter both coordinates.", "Anna molemmat koordinaatit.");
+        return;
+      }
+    }
     if (showsStockAddresses && data.address_id === "keep") delete data.address_id;
     const stayOpen = showsTaskHistory && editingId !== null;
     setEditorBusy(true);
@@ -4154,88 +4527,29 @@ function renderRegistry(mode) {
       setEditorBusy(false);
     }
   };
-  loadRecords();
-}
-
-function renderSearch() {
-  const t = settingsText;
-  contentGrid.innerHTML = `<section class="panel"><h2>${t("Search & lookup", "Haku")}</h2><p class="muted">${t("Look up a barcode, product code, 1NT-ID or legacy ID.", "Hae viivakoodilla, tuotekoodilla, 1NT-ID:llä tai vanhalla tunnuksella.")}</p><form class="search-box" id="lookup-form"><label>${t("1NT-ID or other identifier", "1NT-ID tai muu tunnus")}<input id="search-value" name="value" placeholder="${t("6410380060282 or 3000-1", "6410380060282 tai 3000-1")}" value="${escapeHtml(state.lookupQuery)}" required></label><button type="submit">${t("Search", "Hae")}</button></form><div id="lookup-result"></div></section>`;
-  const output = contentGrid.querySelector("#lookup-result");
-  document.querySelector("#lookup-form").addEventListener("submit", async (event) => {
-    event.preventDefault(); const value = new FormData(event.currentTarget).get("value");
-    state.lookupQuery = barcodeQuery(String(value || "").trim());
-    try {
-      const result = await api(`/api/lookup/${encodeURIComponent(state.lookupQuery)}`);
-      const response = JSON.stringify(result, null, 2);
-      if (result.found && /^\d{4}-\d+$/.test(result.target?.ref)) {
-        const { ref, title } = result.target;
-        output.innerHTML = `<p><strong>1NT-ID ${escapeHtml(ref)}</strong>${title ? ` · ${escapeHtml(title)}` : ""}</p>
-          <details><summary>${t("API response", "API-vastaus")}</summary><pre>${escapeHtml(response)}</pre></details>`;
-      } else {
-        output.textContent = response;
-      }
-    } catch (error) {
-      showNotice(t("Search failed.", "Haku epäonnistui."), "error");
-    }
+  loadRecords().then(() => {
+    if (openId == null || !contentGrid.contains(root) || !retry.hidden) return;
+    const button = tableBody.querySelector(`[data-edit="${Number(openId)}"]`);
+    if (button) button.click();
+    else showNotice(t("Record not found.", "Tietuetta ei löytynyt."), "error");
   });
 }
+
 
 function renderData() {
   contentGrid.innerHTML = `<section class="panel data-landing-empty"><h2>Data</h2><p class="muted">Additional data areas can be added here later.</p></section>`;
 }
 
 async function renderFinance() {
-  const t = settingsText;
-  contentGrid.innerHTML = `<section class="panel"><h2>FiCo</h2><form class="editor-form">
-    <label class="span-2">${t("Payment event","Maksutapahtuma")}<select name="event" required></select></label>
-    <label>${t("Find a counterparty","Etsi vastapuolta")}<input type="search" name="search"></label>
-    <label>${t("Counterparty","Vastapuoli")}<select name="party"></select></label>
-    <p class="span-2" role="status"></p><button disabled>${t("Save counterparty","Tallenna vastapuoli")}</button></form></section>`;
-  const form = contentGrid.querySelector("form");
-  const {event: eventSelect, search, party} = form.elements;
-  const status = form.querySelector("[role=status]");
-  const save = form.querySelector("button");
+  if (state.financeMode === "receipts") return renderBank(true);
+  if (state.financeMode === "expense") return expenseEditor();
+  if (state.financeMode) return renderOrders(state.financeMode);
+  const grid = document.createElement("section");
+  grid.className = "panel ledger";
+  contentGrid.replaceChildren(grid);
   try {
-    const [events, contacts] = await Promise.all([api("/api/finance/counterparties"), api("/api/settings/contacts")]);
-    eventSelect.replaceChildren(new Option(t("Select an event","Valitse tapahtuma"), ""),
-      ...events.map(e => new Option([e.event_at, e.title, "#" + e.id].filter(Boolean).join(" · "), e.id)));
-    function choices(selected = "") {
-      const q = search.value.toLocaleLowerCase();
-      const matches = contacts.filter(c => String(c.id) === selected ||
-        [c.name,c.nickname,c.former_names,c.legal_name,c.given_names,c.trading_names].some(v=>v?.toLocaleLowerCase().includes(q)));
-      party.replaceChildren(new Option(t("No counterparty","Ei vastapuolta"), ""),
-        ...matches.map(c=>new Option(c.name + " · " + contactKindLabel(c.kind) + " · #" + c.id,c.id)));
-      if (selected === "keep") party.add(new Option(t("Keep current counterparty","Säilytä nykyinen vastapuoli"), "keep"));
-      party.value = selected;
-    }
-    function selectEvent() {
-      const e = events.find(row=>String(row.id)===eventSelect.value);
-      search.value = "";
-      const active = contacts.find(c=>c.id === e?.target_contact_id);
-      choices(active ? String(active.id) : e?.target_name || e?.target_ref || e?.target_contact_id ? "keep" : "");
-      status.textContent = e ? [e.target_name,e.target_ref].filter(Boolean).join(" · ") :
-        events.length ? "" : t("No payment events yet.","Maksutapahtumia ei vielä ole.");
-      save.disabled = !e || party.value === "keep";
-    }
-    search.oninput = () => choices(party.value);
-    eventSelect.onchange = selectEvent;
-    party.onchange = () => { save.disabled = !eventSelect.value || party.value === "keep"; };
-    selectEvent();
-    form.onsubmit = async ev => {
-      ev.preventDefault();
-      if (save.disabled) return;
-      const e = events.find(row=>String(row.id)===eventSelect.value);
-      save.disabled = eventSelect.disabled = party.disabled = search.disabled = true;
-      try {
-        const updated = await api(`/api/finance/events/${e.id}/counterparty`, {method:"PUT",
-          body:JSON.stringify({contact_id:party.value ? Number(party.value) : null})});
-        Object.assign(e,updated);
-        selectEvent();
-        status.textContent = t("Counterparty saved.","Vastapuoli tallennettu.");
-      } catch (error) {status.textContent = error.message;}
-      finally {save.disabled = eventSelect.disabled = party.disabled = search.disabled = false;}
-    };
-  } catch (error) {status.textContent = error.message;}
+    transactionGrid(grid, await api("/api/finance/transactions"));
+  } catch (error) { grid.textContent = error.message; }
 
 }
 
@@ -4449,6 +4763,149 @@ function renderTaskList() {
   loadGroups();
 }
 
+const loggerReferencePattern = /^[0-9]{4}(-[0-9]{1,18})?$/;
+
+function bindLoggerReference(input, suggest) {
+  const description = input.nextElementSibling;
+  const list = input.parentElement.nextElementSibling;
+  let timer;
+  let revision = 0;
+  let selected = -1;
+  function close() {
+    list.hidden = true;
+    input.setAttribute("aria-expanded", "false");
+    input.removeAttribute("aria-activedescendant");
+    selected = -1;
+  }
+  function update(open = true) {
+    clearTimeout(timer);
+    close();
+    list.replaceChildren();
+    const current = ++revision;
+    const code = input.value.trim();
+    description.textContent = description.title = "";
+    input.style.width = "";
+    input.setCustomValidity(!code || loggerReferencePattern.test(code) ? "" :
+      settingsText("Enter a category or reference, e.g. 2000 or 2000-1.", "Anna luokka tai tunnus, esim. 2000 tai 2000-1."));
+    if (!/^([0-9]{1,4}|[0-9]{4}-[0-9]{0,18})$/.test(code)) return;
+    timer = setTimeout(async () => {
+      const results = await suggest(code);
+      if (current !== revision) return;
+      if (input.validity.valid) {
+        const match = results?.find(row => row.ref === code);
+        input.style.width = (input.value.length + 0.2) + "ch";
+        description.title = match?.title || (results ? settingsText("No description", "Ei kuvausta")
+          : settingsText("Lookup unavailable", "Haku ei onnistu"));
+        description.textContent = ": " + description.title;
+      }
+      if (!open || !results?.length || document.activeElement !== input) return;
+      for (const { ref, title } of results) {
+        const option = document.createElement("li");
+        option.id = list.id + "-" + ref;
+        option.setAttribute("role", "option");
+        option.textContent = ref + ": " + title;
+        option.addEventListener("mousedown", event => event.preventDefault());
+        option.addEventListener("click", () => {
+          input.value = ref;
+          input.focus();
+          update(false);
+        });
+        list.append(option);
+      }
+      list.hidden = false;
+      input.setAttribute("aria-expanded", "true");
+    }, 200);
+  }
+  input.addEventListener("input", () => update());
+  input.addEventListener("focus", () => update());
+  input.addEventListener("blur", () => {
+    close();
+    if (input.value !== input.value.trim()) {
+      input.value = input.value.trim();
+      update(false);
+    }
+  });
+  input.addEventListener("keydown", event => {
+    if (list.hidden) return;
+    if (event.key === "Escape") return close();
+    if (event.key === "Enter" && selected >= 0) {
+      event.preventDefault();
+      list.children[selected].click();
+    }
+    if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
+    event.preventDefault();
+    const count = list.children.length;
+    selected = event.key === "ArrowDown" ? (selected + 1) % count : (selected <= 0 ? count - 1 : selected - 1);
+    Array.from(list.children).forEach((option, i) => option.setAttribute("aria-selected", String(i === selected)));
+    const option = list.children[selected];
+    input.setAttribute("aria-activedescendant", option.id);
+    option.scrollIntoView({ block: "nearest" });
+  });
+  return update;
+}
+
+function postJournalEvent(data) {
+  return api("/api/journal", { method: "POST", body: JSON.stringify(data) });
+}
+
+function loggerEventRow(item, fields) {
+  const cells = Object.keys(fields).map(key => {
+    const code = item[key] || "";
+    const title = item.titles?.[code];
+    return `<td>${escapeHtml(title ? code + ": " + title : code)}</td>`;
+  });
+  return `<tr><td>${displayTimeElement(item.entry_at)}</td>${cells.join("")}<td>${escapeHtml(item.body)}</td></tr>`;
+}
+
+function renderLoggerEvents(fields) {
+  const t = settingsText;
+  const headings = [t("Date and time", "Päivä ja aika"), ...Object.values(fields), t("Event", "Tapahtuma")];
+  const empty = t("No events yet.", "Ei vielä tapahtumia.");
+  contentGrid.innerHTML = `<section class="panel logger-events">
+    <div class="logger-events-heading">
+      <h2>${t("All events", "Kaikki tapahtumat")}</h2>
+      <button type="button" id="logger-new">${t("Back to Logger", "Takaisin kirjaukseen")}</button>
+      <button type="button" id="logger-refresh">${t("Refresh", "Päivitä")}</button>
+    </div>
+    <div id="logger-history">${filterGrid(headings, [], t("Loading…", "Ladataan…"))}</div>
+    <button id="logger-more" type="button" hidden>${t("Load older events", "Lataa vanhempia tapahtumia")}</button>
+  </section>`;
+  const history = contentGrid.querySelector("#logger-history");
+  const body = history.querySelector("tbody");
+  const more = contentGrid.querySelector("#logger-more");
+  const applyFilters = wireColumnFilters(history);
+  contentGrid.querySelector("#logger-new").onclick = () => switchView("logger", "main");
+  let revision = 0;
+  let lastId;
+  async function load(before) {
+    const current = ++revision;
+    more.disabled = true;
+    try {
+      const rows = await api("/api/journal" + (before ? "?before=" + before : ""));
+      if (current !== revision) return;
+      if (!before) body.replaceChildren();
+      if (rows.length) {
+        body.insertAdjacentHTML("beforeend", rows.map(item => loggerEventRow(item, fields)).join(""));
+      } else if (!before) {
+        body.innerHTML = `<tr><td colspan="${headings.length}">${empty}</td></tr>`;
+      }
+      if (rows.length || !before) lastId = rows.at(-1)?.id;
+      more.hidden = rows.length < 20;
+      applyFilters();
+    } catch {
+      const error = t("Could not load events.", "Tapahtumien haku epäonnistui.");
+      if (current !== revision) return;
+      if (!lastId && !before) body.innerHTML = `<tr><td colspan="${headings.length}">${error}</td></tr>`;
+      else showNotice(error, "error");
+    } finally {
+      if (current === revision) more.disabled = false;
+    }
+  }
+  more.onclick = () => load(lastId);
+  contentGrid.querySelector("#logger-refresh").onclick = () => load();
+  load();
+}
+
 function renderLogger(kind = "main") {
   if (kind === "note") { showNotice("Note entry is not available in this version."); return; }
   if (kind === "task") {
@@ -4463,20 +4920,81 @@ function renderLogger(kind = "main") {
     document.querySelector("#list-form").addEventListener("submit", (event) => { event.preventDefault(); rows.unshift({ text: new FormData(event.currentTarget).get("line").trim(), created: new Date().toISOString() }); localStorage.setItem("1ntdb-lists", JSON.stringify(rows)); draw(); event.currentTarget.reset(); });
     return;
   }
-  contentGrid.innerHTML = `<section class="panel"><h2>Main</h2><form id="logger-form" class="journal-box"><label>Group<input name="group" placeholder="Event group"></label><label>Target<input name="target" placeholder="Enter id or group"></label><label>Destination<input name="destination" placeholder="Enter id or group"></label><label>Event<textarea name="event" required></textarea></label><p class="logger-datetime">${trackedTime(Date.now())}</p><button type="submit">Save event</button></form><div id="logger-history"></div></section>`;
-  const showHistory = () => {
-    const items = JSON.parse(localStorage.getItem("1ntdb-logger") || "[]");
-    document.querySelector("#logger-history").innerHTML = `<h3>Recent events</h3>${items.slice(0, 10).map((item) => `<p><b>${displayTimeElement(item.created)}</b> — ${escapeHtml(item.event)}</p>`).join("") || `<p>No events yet.</p>`}`;
+  const t = settingsText;
+  const fields = { context_ref: t("Context", "Yhteys"), target_ref: t("Target", "Kohde"), detail_ref: t("Detail", "Tarkenne") };
+  // Retire only the device-local event stream, including old quick captures.
+  try { localStorage.removeItem("1ntdb-logger"); } catch { /* Storage may be disabled. */ }
+  if (kind === "events") return renderLoggerEvents(fields);
+  contentGrid.innerHTML = `<section class="panel"><h2>${t("New event", "Uusi tapahtuma")}</h2>
+    <form id="logger-form" class="journal-box">
+      ${Object.entries(fields).map(([name, label]) => `<div class="logger-field">
+        <label for="logger-${name}">${label}</label>
+        <label class="logger-reference" for="logger-${name}"><input id="logger-${name}" name="${name}" placeholder="2000 / 2000-1"
+          role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="options-${name}"
+          autocomplete="off" spellcheck="false" aria-describedby="title-${name}"><span id="title-${name}" aria-live="polite"></span></label>
+        <ul class="logger-options" role="listbox" aria-label="${label}" id="options-${name}" hidden></ul>
+      </div>`).join("")}
+      <label>${t("Event (optional)", "Tapahtuma (valinnainen)")}<textarea name="body" maxlength="10000"></textarea></label>
+      <p class="logger-datetime">${trackedTime(Date.now())}</p>
+      <div class="logger-actions">
+        <button type="button" id="logger-all">${t("All events", "Kaikki tapahtumat")}</button>
+        <button type="submit">${t("Save event", "Tallenna tapahtuma")}</button>
+      </div>
+    </form>
+  </section>`;
+  const form = contentGrid.querySelector("#logger-form");
+  const allEvents = form.querySelector("#logger-all");
+  const tab = state.openWorkspaces.find(item => item.id === state.activeWorkspaceId);
+  allEvents.onclick = () => {
+    // Mobile replaces the active workspace instead of keeping the form in a tab.
+    if (browserDisplay.isMobile() && tab) tab.loggerDraft = Object.fromEntries(new FormData(form));
+    switchView("logger", "events");
   };
-  showHistory();
-  document.querySelector("#logger-form").addEventListener("submit", (event) => {
-    event.preventDefault(); const data = Object.fromEntries(new FormData(event.currentTarget));
-    const items = JSON.parse(localStorage.getItem("1ntdb-logger") || "[]"); items.unshift({ ...data, created: new Date().toISOString() });
-    localStorage.setItem("1ntdb-logger", JSON.stringify(items)); showHistory(); event.currentTarget.reset(); showNotice("Event saved on this device.", "success");
+  const pending = new Map();
+  function suggest(code) {
+    if (!pending.has(code)) {
+      pending.set(code, api("/api/journal/suggestions?q=" + encodeURIComponent(code))
+        .catch(() => null).finally(() => pending.delete(code)));
+    }
+    return pending.get(code);
+  }
+  const inputs = Array.from(form.querySelectorAll("input"));
+  const resetReferences = inputs.map(input => bindLoggerReference(input, suggest));
+  if (tab?.loggerDraft) {
+    for (const [name, value] of Object.entries(tab.loggerDraft)) form.elements[name].value = value;
+    delete tab.loggerDraft;
+    resetReferences.forEach(update => update(false));
+  }
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    const button = form.querySelector('[type="submit"]');
+    if (button.disabled) return;
+    const data = { body: form.elements.body.value.trim() };
+    for (const input of inputs) data[input.name] = input.value.trim() || null;
+    if (!Object.values(data).some(Boolean)) {
+      showNotice(t("Enter a reference or event.", "Anna tunnus tai tapahtuma."));
+      return;
+    }
+    allEvents.disabled = button.disabled = true;
+    const controls = [...inputs, form.elements.body];
+    controls.forEach(control => control.readOnly = true);
+    try {
+      await postJournalEvent(data);
+      form.reset();
+      resetReferences.forEach(reset => reset());
+      inputs[0].focus();
+      showNotice(t("Event saved.", "Tapahtuma tallennettu."), "success");
+    } catch {
+      showNotice(t("Save failed. Your entry is still in the form.", "Tallennus epäonnistui. Kirjaus on edelleen lomakkeella."), "error");
+    } finally {
+      allEvents.disabled = button.disabled = false;
+      controls.forEach(control => control.readOnly = false);
+    }
   });
 }
 
 function render() {
+  stopPortalMap();
   const activeTab = state.openWorkspaces.find(tab => tab.id === state.activeWorkspaceId);
   if (activeTab) {
     activeTab.view = state.view;
@@ -4493,20 +5011,37 @@ function render() {
     renderSplitPane();
     return;
   }
+  if (state.view === "finance" && state.financeMode !== "new-order" &&
+      !activeTab.content?.querySelector("[data-order-edit], [data-expense-editor]")) activeTab.content = null;
+  if (state.view === "timtra" || state.view === "files" || (state.view === "menu" && state.menuGroup === "Projects" &&
+      !activeTab.content?.querySelector("[data-project-editor]"))) activeTab.content = null;
+  if (state.view === "settings" && ["addons", "system"].includes(state.settingsMode)) activeTab.content = null;
+  if (state.view === "plugins") {
+    viewCode.textContent = state.pluginId.toUpperCase();
+    viewTitle.textContent = workspaceLabel("plugins", state.pluginId);
+  }
   if (activeTab.content) {
     contentGrid.replaceChildren(activeTab.content);
     activeTab.content = null;
+    if (state.view === "logger" && state.loggerMode === "events") contentGrid.querySelector("#logger-refresh")?.click();
   } else if (state.view === "menu") renderAreaMenu(state.menuGroup);
+  else if (state.view === "plugins") renderPluginWorkspace(state.pluginId);
   else if (state.view === "data") renderData();
   else if (["products", "prvex"].includes(state.view)) renderProducts();
   else if (state.view === "fleet") renderFleet();
   else if (state.view === "settings") renderSettings();
-  else if (state.view === "registry") renderRegistry(state.registryMode);
+  else if (state.view === "registry") {
+    renderRegistry(state.registryMode, activeTab.openRegistryId);
+    delete activeTab.openRegistryId;
+  }
   else if (state.view === "notebook") renderNotebook(state.notebookMode);
+  else if (state.view === "map") renderPortalMap();
   else if (state.view === "search") renderSearch();
   else if (state.view === "logger") renderLogger(state.loggerMode || "main");
   else if (state.view === "timtra") renderTimtra();
   else if (state.view === "finance") renderFinance();
+  else if (state.view === "files") renderBank(false);
+  else if (state.view === "calendar") renderCalendar();
   else renderDashboard();
   activeTab.view = state.view;
   activeTab.mode = workspaceModeFor(state.view);
@@ -4517,7 +5052,13 @@ function render() {
 }
 
 function workspaceLabel(view, mode) {
+  if (view === "logger" && mode === "events") return settingsText("All events", "Kaikki tapahtumat");
+  if (view === "finance") return financeTabLabel(mode);
   const active = state.openWorkspaces.find(tab => tab.id === state.activeWorkspaceId);
+  if (view === "products" && ["catalog", "inventory"].includes(mode) && active?.favoriteId && !active.stockId) {
+    const favorite = favoritesFor(mode === "inventory" ? 1110 : 1101).find(row => row.id === active.favoriteId);
+    if (favorite) return favorite.name;
+  }
   if (active?.stockId && active.view === view && mode === "inventory") {
     return state.stock.find(item => item.id === active.stockId)?.product_name || "Product";
   }
@@ -4526,7 +5067,10 @@ function workspaceLabel(view, mode) {
     return section ? settingsText(section[1], section[2]) : directoryLabel("Settings");
   }
   if (view === "registry") return registryTitle(mode);
+  if (view === "plugins") return mode.toUpperCase();
   if (view === "notebook") return settingsText("Notebook", "Muistikirjat");
+  if (["products", "prvex"].includes(view) && mode === "stock-new") return settingsText("Add to inventory", "Lisää varastoon");
+  if (view === "products" && mode === "price-history") return settingsText("Full price history", "Koko hintahistoria");
   if (view === "fleet" && mode === "manage") return settingsText("Manage", "Hallinta");
   if (view === "fleet" && mode === "odometer-log") return settingsText("All odometer updates", "Kaikki mittarilukemat");
   if (view === "fleet" && mode === "home") return settingsText("Fleet menu", "FLEET-valikko");
@@ -4534,17 +5078,45 @@ function workspaceLabel(view, mode) {
   if (view === "fleet" && mode === "odometer") return settingsText("Update odometer", "Päivitä kilometrit");
   if (view === "fleet" && mode === "vin-new") return settingsText("Add VIN record", "Lisää VIN-tietue");
   const selected = state.vehicles.find(vehicle => vehicle.id === state.selectedVehicleId);
-  const labels = { dashboard: "Home", fleet: mode === "fuel" ? "Add refueling" : mode === "fuel-log" ? "Refuelings" : mode === "database" ? "Vehicles" : mode === "vehicle-detail" ? (selected?.registration_number || "Vehicle details") : mode === "vin" ? "VIN database" : mode === "new" ? "Vehicle form" : "Fleet", products: mode === "catalog" ? "Catalog" : mode === "inventory" ? "Inventory" : "PDB", prvex: mode === "catalog" ? "Product catalog" : mode === "inventory" ? "Product inventory" : "Prvex", logger: mode === "task" ? "Tasks" : "Logger", timtra: "Timtra", finance: "Finance", search: "Search", settings: "Settings", data: "Data" };
+  const labels = { dashboard: "Home", fleet: mode === "fuel" ? "Add refueling" : mode === "fuel-log" ? "Refuelings" : mode === "database" ? "Vehicles" : mode === "vehicle-detail" ? (selected?.registration_number || "Vehicle details") : mode === "vin" ? "VIN database" : mode === "new" ? "Vehicle form" : "Fleet", products: mode === "catalog" ? settingsText("Catalog", "Katalogi") : mode === "inventory" ? settingsText("Inventory", "Varasto") : "PDB", prvex: mode === "catalog" ? settingsText("Product catalog", "Tuotekatalogi") : mode === "inventory" ? settingsText("Product inventory", "Varasto") : "Prvex", logger: mode === "task" ? "Tasks" : "Logger", timtra: "Timtra", finance: "Finance", search: "Search", settings: "Settings", data: "Data" };
   return labels[view] || views[view]?.title || view;
 }
 
+function renderProjectsMenu() {
+  const t = settingsText;
+  const planned = [
+    t("Active project", "Aktiivinen projekti"),
+    t("Recent projects", "Viimeisimmät projektit"),
+  ];
+  viewTitle.textContent = directoryLabel("Projects");
+  quickActions.innerHTML = "";
+  contentGrid.innerHTML = `<div class="settings-groups" lang="${t("en", "fi")}">
+    <section class="settings-group settings-group-1">
+      <h3>${t("Project management", "Projektinhallinta")}</h3>
+      <div class="settings-tiles">
+        <button type="button" class="settings-tile" data-open-project>${t("Open project", "Avaa projekti")}</button>
+        <button type="button" class="settings-tile" data-all-projects>${t("All projects", "Kaikki projektit")}</button>
+        <button type="button" class="settings-tile" data-new-project>${t("New project", "Uusi projekti")}</button>
+        ${planned.map(label => `<button type="button" class="settings-tile settings-planned" disabled>
+          <span>${label}</span><small>${t("Planned", "Suunnitteilla")}</small></button>`).join("")}
+        <button type="button" class="settings-tile" data-open-timtra>Timtra</button>
+      </div>
+    </section>
+  </div>`;
+  contentGrid.querySelector("[data-new-project]").onclick = () => projectEditor();
+  contentGrid.querySelector("[data-all-projects]").onclick = () => allProjects();
+  contentGrid.querySelector("[data-open-project]").onclick = () => openProjectPicker();
+  contentGrid.querySelector("[data-open-timtra]").onclick = () => switchView("timtra");
+  renderPluginTiles(false, contentGrid.firstElementChild);
+}
+
 function renderAreaMenu(groupName) {
-  let items = directoryGroups.find(([group]) => group === groupName)?.[1] || [];
-  if (groupName === "Projects") items = [["Projects", null, "planned"], ["Add-ons", null, "planned"]];
+  if (groupName === "Projects") return renderProjectsMenu();
+  const items = directoryGroups.find(([group]) => group === groupName)?.[1] || [];
   viewCode.textContent = groupName.toUpperCase();
   viewTitle.textContent = `${groupName} menu`;
   quickActions.innerHTML = "";
-  contentGrid.innerHTML = `<section class="area-menu-grid">${items.map(([label, target, mode]) => `<button type="button" class="area-menu-tile${mode === "planned" || !target ? " planned" : ""}" data-menu-target="${escapeHtml(target || "")}" data-menu-mode="${escapeHtml(mode === "planned" ? "" : mode || "")}" data-menu-label="${escapeHtml(label)}"><span>${escapeHtml(label)}</span>${mode === "planned" || !target ? "<small>Coming later</small>" : "<small>Open</small>"}</button>`).join("")}</section>`;
+  contentGrid.innerHTML = `<section class="area-menu-grid">${items.map(([label, target, mode]) => `<button type="button" class="area-menu-tile${mode === "planned" || !target ? " planned" : ""}" data-menu-target="${escapeHtml(target || "")}" data-menu-mode="${escapeHtml(mode === "planned" ? "" : mode || "")}" data-menu-label="${escapeHtml(label)}"><span>${escapeHtml(target === "calendar" ? views.calendar.title : label)}</span>${mode === "planned" || !target ? "<small>Coming later</small>" : "<small>Open</small>"}</button>`).join("")}</section>`;
   contentGrid.querySelectorAll("[data-menu-target]").forEach(button => button.addEventListener("click", () => {
     if (button.classList.contains("planned")) { showNotice(`${button.dataset.menuLabel} is planned for a later release.`); return; }
     switchView(button.dataset.menuTarget, button.dataset.menuMode || undefined);
@@ -4579,7 +5151,7 @@ document.querySelector("#global-search-form").addEventListener("submit", (event)
   state.lookupQuery = barcodeQuery(String(new FormData(event.currentTarget).get("query") || "").trim());
   if (state.view === "prvex") {
     event.currentTarget.classList.remove("search-open");
-    const exact = state.products.find(product => String(product.identifier || "") === state.lookupQuery || String(product.public_id || "") === state.lookupQuery);
+    const exact = state.products.find(product => productCodes(product).includes(state.lookupQuery) || String(product.public_id || "") === state.lookupQuery);
     const query = state.lookupQuery;
     const scanFormat = event.currentTarget.dataset.scanFormat;
     delete event.currentTarget.dataset.scanFormat;
@@ -4590,7 +5162,7 @@ document.querySelector("#global-search-form").addEventListener("submit", (event)
     state.scannedProduct = null;
     state.prvexQuery = query;
     render();
-    if (!exact && query) api(`/api/products/${encodeURIComponent(query)}`).then(result => {
+    if (!exact && query) api("/api/products/lookup", { method: "POST", body: JSON.stringify({ query }) }).then(result => {
       if (state.view !== "prvex" || state.productsMode !== "overview" || state.prvexQuery !== query || state.selectedPrvexProductId) return;
       if (result.found) state.selectedPrvexProductId = result.product.id;
       else if (scanFormat || scannedIdentifierType(query) !== "other") state.scannedProduct = {identifier: query, type: scannedIdentifierType(query, scanFormat)};
@@ -4598,10 +5170,7 @@ document.querySelector("#global-search-form").addEventListener("submit", (event)
     }).catch(error => showNotice(error.message, "error"));
     return;
   }
-  switchView("search");
-  const lookupForm = document.querySelector("#lookup-form");
-  if (state.lookupQuery && lookupForm) lookupForm.requestSubmit();
-  else document.querySelector("#search-value")?.focus();
+  runPortalSearch(state.lookupQuery);
 });
 document.querySelector("#global-search-form button").addEventListener("click", event => {
   const form = document.querySelector("#global-search-form");
@@ -4611,43 +5180,13 @@ document.querySelector("#global-search-form button").addEventListener("click", e
     document.querySelector("#global-search-input").focus();
   }
 });
-document.querySelector("#prvex-scanner").addEventListener("click", async () => {
-  if (!navigator.mediaDevices?.getUserMedia || !("BarcodeDetector" in window)) {
-    showNotice("Barcode scanning is not supported by this browser. Enter the barcode in search.", "info");
-    return;
-  }
-  const dialog = document.createElement("dialog");
-  dialog.className = "prvex-scan-dialog";
-  dialog.innerHTML = `<form method="dialog"><button class="scan-close" aria-label="Close">×</button></form><h2>Scan barcode</h2><video autoplay playsinline></video><p>Point the camera at a product barcode.</p>`;
-  document.body.append(dialog);
-  const video = dialog.querySelector("video");
-  let stream;
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } } });
-    video.srcObject = stream;
-    dialog.showModal();
-    const detector = new BarcodeDetector();
-    const scan = async () => {
-      if (!dialog.open) return;
-      const codes = await detector.detect(video).catch(() => []);
-      if (!dialog.open) return;
-      const code = codes.find(item => item.rawValue?.trim());
-      if (code) {
-        const input = document.querySelector("#global-search-input");
-        input.value = code.rawValue;
-        dialog.close();
-        const searchForm = document.querySelector("#global-search-form");
-        searchForm.dataset.scanFormat = code.format || "unknown";
-        searchForm.requestSubmit();
-      } else requestAnimationFrame(scan);
-    };
-    dialog.addEventListener("close", () => { stream?.getTracks().forEach(track => track.stop()); dialog.remove(); }, { once: true });
-    video.addEventListener("playing", scan, { once: true });
-  } catch (error) {
-    stream?.getTracks().forEach(track => track.stop());
-    dialog.remove();
-    showNotice(`Could not start camera: ${error.message}`, "error");
-  }
+document.querySelector("#prvex-scanner").addEventListener("click", () => {
+  openScanner("prvex", (value, format) => {
+    const form = document.querySelector("#global-search-form");
+    document.querySelector("#global-search-input").value = value;
+    form.dataset.scanFormat = format || "unknown";
+    form.requestSubmit();
+  });
 });
 document.querySelector("#prvex-settings").addEventListener("click", () => {
   state.productsSettings = false;
@@ -4667,15 +5206,27 @@ const quickCaptureDialog = document.querySelector("#quick-capture-dialog");
 document.querySelector("#header-capture").addEventListener("click", () => quickCaptureDialog.showModal());
 document.querySelector("#quick-capture-close").addEventListener("click", () => quickCaptureDialog.close());
 document.querySelector("#quick-capture-cancel").addEventListener("click", () => quickCaptureDialog.close());
-document.querySelector("#quick-capture-form").addEventListener("submit", event => {
+document.querySelector("#quick-capture-form").addEventListener("submit", async event => {
   event.preventDefault();
-  const text = document.querySelector("#quick-capture-text").value.trim();
-  if (!text) return;
-  const captures = JSON.parse(localStorage.getItem("1ntdb-logger") || "[]");
-  captures.unshift({ group: "Quick capture", event: text, created: new Date().toISOString() });
-  localStorage.setItem("1ntdb-logger", JSON.stringify(captures.slice(0, 100)));
-  event.currentTarget.reset(); quickCaptureDialog.close();
-  showNotice("Quick capture saved on this device.", "success");
+  const form = event.currentTarget;
+  const input = form.elements.event;
+  const button = form.querySelector('[type="submit"]');
+  if (!input.value.trim() || button.disabled) return;
+  button.disabled = input.readOnly = true;
+  try {
+    await postJournalEvent({ body: input.value.trim() });
+    form.reset();
+    quickCaptureDialog.close();
+    contentGrid.querySelector("#logger-refresh")?.click();
+    showNotice(settingsText("Event saved.", "Tapahtuma tallennettu."), "success");
+  } catch {
+    input.setCustomValidity(settingsText("Save failed. Try again.", "Tallennus epäonnistui. Yritä uudelleen."));
+    input.readOnly = false;
+    input.reportValidity();
+    input.setCustomValidity("");
+  } finally {
+    button.disabled = input.readOnly = false;
+  }
 });
 
 const sessionButton = document.querySelector("#session-button");
@@ -4693,19 +5244,38 @@ function updateSessionButton() {
   loginStatus.textContent = state.username ? `${t("Logged in as", "Kirjautunut nimellä")} ${displayName} · ${since}` : "Not logged in";
 }
 sessionButton.addEventListener("click", () => {
+  if (!releaseNotebooks(state.openWorkspaces)) return;
+  document.querySelector("#split-pane-content").replaceChildren();
+  state.notebookMode = "books";
   closeMobileMenu();
   closeDirectory();
   localStorage.removeItem("1ntdb-access-token"); sessionStorage.removeItem("1ntdb-access-token");
+  stopPortalMap();
   state.accessToken = "";
+  state.savedViews = [];
+  for (const tab of state.openWorkspaces) {
+    if (tab.view !== "products") continue;
+    tab.content = null;
+    delete tab.catalogFilters;
+    delete tab.favoriteId;
+    tab.label = "PDB";
+  }
+  document.querySelectorAll("dialog.favorite-dialog").forEach(dialog => dialog.close());
   state.username = "";
   state.profile = null;
   state.taskGroupId = null;
-  const accountView = (view, mode) => ["settings", "registry"].includes(view) || (view === "logger" && mode === "task");
+  state.lookupQuery = "";
+  document.querySelector("#global-search-input").value = "";
+  document.querySelectorAll("dialog.bank-dialog, dialog.timtra-picker, dialog.scan-dialog").forEach(d => d.close());
+  const accountView = (view, mode) => ["products", "map", "settings", "registry", "notebook", "search", "files", "finance", "timtra"].includes(view)
+    || (view === "menu" && mode === "Projects") || view === "logger";
   state.openWorkspaces.filter(tab => accountView(tab.view, tab.mode)).forEach(tab => {
+    if (tab.view === "notebook") tab.mode = "books";
     tab.content = null;
     delete tab.completedInTaskWindow;
+    delete tab.loggerDraft;
   });
-  if (accountView(state.view, state.loggerMode)) contentGrid.replaceChildren();
+  if (accountView(state.view, workspaceModeFor(state.view))) contentGrid.replaceChildren();
   state.authenticatedAt = null;
   document.body.classList.remove("prvex-mode");
   document.querySelector("#login-screen").hidden = false;
@@ -4744,13 +5314,17 @@ document.querySelector(".app-shell").hidden = true;
 updateSessionButton();
 
 document.querySelector("#current-date").textContent = homeDateLabel();
-window.setInterval(() => {
-  const clock = document.querySelector("#timtra-clock");
-  if (clock) clock.innerHTML = timtraClockText();
-}, 15000);
-
 const path = window.location.pathname.replace(/^\//, "");
-const registryPath = path.match(/^settings\/(addresses|contacts|countries|postal-codes|registry-types|stock-locations|main-classifications|product-categories|product-subcategories|task-groups|note-books|fleet-(?:types|brands|models|body-types|energy-sources))$/)?.[1];
+if (path === "notebook" && browserDisplay.isMobile()) {
+  window.location.replace("/ositium");
+}
+const standaloneOsitium = path === "ositium" || path.startsWith("ositium/");
+if (standaloneOsitium) {
+  document.title = "1NT · Ositium";
+  document.body.classList.add("ositium-mode");
+  document.querySelector("#ositium").hidden = false;
+}
+const registryPath = path.match(/^settings\/(finance-accounts|payment-cards|project-groups|project-classes|addresses|contacts|countries|postal-codes|registry-types|stock-locations|main-classifications|product-categories|product-subcategories|task-groups|note-books|fleet-(?:types|brands|models|body-types|energy-sources))$/)?.[1];
 state.standaloneTimtra = path === "timtra";
 const menuRoutes = { workspace: "Workspace", projects: "Projects", "finance-menu": "Finance", "search-menu": "Search" };
 const initialPath = path === "settings-menu" ? "settings" : path === "fleet-menu" ? "fleet" : path === "pdb" ? "products" : ["portal", "index", "", "app", "inv", "prd"].includes(path) ? "dashboard" : path;

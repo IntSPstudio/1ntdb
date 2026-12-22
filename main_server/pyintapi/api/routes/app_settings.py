@@ -85,7 +85,11 @@ def remove_address(address_id: int) -> None:
 
 def _save_address(data: AddressInput, address_id: int | None = None) -> dict:
     try:
-        address = RegistryRepository().save_address(**data.model_dump(), address_id=address_id)
+        address = RegistryRepository().save_address(
+            **data.model_dump(exclude={"show_in_search", "lat", "lon"}), address_id=address_id,
+            coordinates=(data.lat, data.lon) if "lat" in data.model_fields_set else None,
+            show_in_search=data.show_in_search if "show_in_search" in data.model_fields_set else None,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if address is None:
@@ -127,6 +131,7 @@ def _save_contact(data: ContactInput, user: dict, contact_id: int | None = None)
         contact = RegistryRepository().save_contact(
             int(user["sub"]), data.name, data.email, data.phone, data.note, data.type_id,
             contact_id=contact_id, replace_type="type_id" in data.model_fields_set, kind=data.kind,
+            show_in_search=data.show_in_search if "show_in_search" in data.model_fields_set else None,
             sections=data.model_dump(mode="json", include={"person", "organization", "context", "channels",
                                                           "addresses", "relations"}, exclude_unset=True),
         )

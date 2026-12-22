@@ -6,11 +6,15 @@ from fastapi.responses import JSONResponse, FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from pyintapi import __version__
-from pyintapi.api.routes import app_settings, auth, docart, finance, fleet, health, lookup, products, stock, tasks, vin
+from pyintapi.api.routes import orders, plugins, portal_map, project_categories, projects, timtra
+from pyintapi.services import plugin_service
+from pyintapi.api.routes import expenses, saved_views
+from pyintapi.api.routes import file_bank
+from pyintapi.api.routes import app_settings, auth, docart, finance, fleet, health, journal, lookup, products, stock, tasks, vin
 from pyintapi.core.settings import get_settings
 from pyintdb.repositories.fleet_repository import FleetSelectionError
 from pyintdb.core.db import connect
-from pyintdb.repositories.prefix_repository import MissingPrefix
+from pyintdb.repositories.prefix_repository import MissingPrefix, PrefixRepository
 from pyintdb.repositories.settings_repository import SettingsRepository
 from pyintdb.repositories.user_repository import UserRepository
 
@@ -22,8 +26,10 @@ def create_app() -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        _app.state.plugins = plugin_service.discover(plugin_service.ROOT)
         connect(settings.db_system).close()
         SettingsRepository().initialize_product_categories()
+        PrefixRepository().ensure_notebook_prefixes()
         UserRepository().ensure_initial_user()
         yield
 
@@ -37,16 +43,26 @@ def create_app() -> FastAPI:
         return JSONResponse(status_code=422, content={"detail": str(exc)})
 
     app.include_router(health.router)
+    app.include_router(plugins.router)
     app.include_router(auth.router)
     app.include_router(products.router)
+    app.include_router(saved_views.router)
     app.include_router(lookup.router)
+    app.include_router(journal.router)
+    app.include_router(portal_map.router)
     app.include_router(finance.router)
+    app.include_router(orders.router)
+    app.include_router(expenses.router)
+    app.include_router(file_bank.router)
     app.include_router(fleet.router)
     app.include_router(vin.router)
     app.include_router(stock.router)
     app.include_router(app_settings.router)
     app.include_router(docart.router)
     app.include_router(tasks.router)
+    app.include_router(project_categories.router)
+    app.include_router(projects.router)
+    app.include_router(timtra.router)
 
     @app.get("/api", include_in_schema=False)
     def api_home() -> RedirectResponse:
@@ -69,9 +85,14 @@ def create_app() -> FastAPI:
         @app.get("/fleet-menu", include_in_schema=False)
         @app.get("/workspace", include_in_schema=False)
         @app.get("/notebook", include_in_schema=False)
+        @app.get("/ositium", include_in_schema=False)
+        @app.get("/ositium/{book_id:int}", include_in_schema=False)
+        @app.get("/ositium/{book_id:int}/{page_id:int}", include_in_schema=False)
         @app.get("/projects", include_in_schema=False)
         @app.get("/settings", include_in_schema=False)
         @app.get("/settings-menu", include_in_schema=False)
+        @app.get("/settings/finance-accounts", include_in_schema=False)
+        @app.get("/settings/payment-cards", include_in_schema=False)
         @app.get("/settings/addresses", include_in_schema=False)
         @app.get("/settings/contacts", include_in_schema=False)
         @app.get("/settings/countries", include_in_schema=False)
@@ -87,6 +108,8 @@ def create_app() -> FastAPI:
         @app.get("/settings/fleet-body-types", include_in_schema=False)
         @app.get("/settings/fleet-energy-sources", include_in_schema=False)
         @app.get("/settings/note-books", include_in_schema=False)
+        @app.get("/settings/project-groups", include_in_schema=False)
+        @app.get("/settings/project-classes", include_in_schema=False)
         @app.get("/settings/task-groups", include_in_schema=False)
         @app.get("/search", include_in_schema=False)
         @app.get("/search-menu", include_in_schema=False)

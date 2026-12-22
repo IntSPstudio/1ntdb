@@ -1,5 +1,5 @@
 import re
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 
 from fastapi import HTTPException, status
 
@@ -79,7 +79,13 @@ def record_fuel(data: FuelInput, user_id: int | None = None) -> dict:
     for field in ("trip_meter_value", "reported_consumption_l_per_100km", "reported_cost_per_km_eur"):
         if payload[field] is not None:
             payload[field] = str(payload[field])
-    created = FleetRepository().record_fuel(payload)
+    review = None
+    if user_id and data.total_price:
+        amount = int((Decimal(str(data.total_price)) * 100).to_integral_value(rounding=ROUND_HALF_UP))
+        if 0 < amount <= 1_000_000_000_000:
+            review = dict(user_id=user_id, amount_minor=amount, address_id=address_id,
+                          venue=stations[0]["name"] if address_id else data.location_ref)
+    created = FleetRepository().record_fuel(payload, review)
     return next(row for row in list_fuel_records() if row["id"] == created["id"])
 
 

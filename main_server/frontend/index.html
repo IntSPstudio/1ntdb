@@ -4,6 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>1NT</title>
+  <link rel="icon" href="/static/favicon.ico">
+  <script src="/static/display.js"></script>
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
@@ -23,6 +25,7 @@
     <footer class="app-footer"><span>Local database</span></footer>
   </section>
   <div class="app-shell" hidden>
+    <div id="ositium" hidden></div>
     <header class="app-header">
       <button class="directory-toggle" id="directory-toggle" type="button" aria-expanded="false" aria-controls="app-directory" aria-label="Open application menu" title="Application menu">☰</button>
       <div class="brand-block">
@@ -35,7 +38,7 @@
       </div>
       <form class="global-search" id="global-search-form" role="search">
         <label class="visually-hidden" for="global-search-input">Search the database</label>
-        <input id="global-search-input" name="query" type="search" placeholder="Search by 1NT-ID or legacy ID…" autocomplete="off">
+        <input id="global-search-input" name="query" type="search" placeholder="Search by name, text or 1NT-ID…" autocomplete="off">
         <button type="submit" aria-label="Search">⌕</button>
       </form>
       <button class="prvex-scanner" id="prvex-scanner" type="button" aria-label="Scan product barcode" title="Scan product barcode">▥</button>
@@ -98,13 +101,14 @@
       <form id="quick-capture-form" method="dialog">
         <div class="dialog-heading"><h2>Quick capture</h2><button type="button" id="quick-capture-close" aria-label="Close">×</button></div>
         <label for="quick-capture-text">Event or note</label>
-        <textarea id="quick-capture-text" name="event" rows="5" required placeholder="Write a quick note…"></textarea>
+        <textarea id="quick-capture-text" name="event" rows="5" required maxlength="10000" placeholder="Write a quick note…"></textarea>
         <div class="form-actions"><button type="submit">Save</button><button type="button" id="quick-capture-cancel">Cancel</button></div>
       </form>
     </dialog>
 
     <button id="mobile-menu-backdrop" class="mobile-menu-backdrop" type="button" aria-label="Close menu" hidden></button>
 
+    <a id="open-ositium" class="standalone-open-link" href="/ositium" target="_blank" rel="noopener" hidden></a>
     <div class="command-bar">
       <label for="command-input">Command line</label>
       <input id="command-input" type="text" placeholder="Command line unavailable" disabled>
@@ -118,7 +122,22 @@
   </div>
 
   <script src="/static/contact-card.js"></script>
+  <script src="/static/saved-views.js"></script>
+  <script src="/static/pdb-table.js"></script>
+  <script src="/static/inventory-grid.js"></script>
   <script src="/static/catalog.js"></script>
+  <script src="/static/notebook.js"></script>
+  <script src="/static/scan.js"></script>
+  <script src="/static/finland-map.js"></script>
+  <script src="/static/map.js"></script>
+  <script src="/static/search.js"></script>
+  <script src="/static/orders.js"></script>
+  <script src="/static/expenses.js"></script>
+  <script src="/static/finance.js"></script>
+  <script src="/static/file-bank.js"></script>
+  <script src="/static/plugin-host.js"></script>
+  <script src="/static/projects.js"></script>
+  <script src="/static/timtra.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

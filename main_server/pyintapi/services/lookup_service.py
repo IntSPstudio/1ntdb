@@ -27,7 +27,7 @@ def classify_lookup_value(value: str) -> str:
     return "unknown"
 
 
-def lookup_value(value: str) -> LookupResponse:
+def lookup_value(value: str, *, user_id: int | None = None) -> LookupResponse:
     value_type = classify_lookup_value(value)
     if value_type == "product_identifier":
         product = ProductRepository().get_by_identifier(value)
@@ -36,7 +36,7 @@ def lookup_value(value: str) -> LookupResponse:
             target = dict(database="products", table="products", id=product["id"],
                           ref=f"{product.get('issued_prefix') or PrefixRepository().product_prefix()}-{product['id']}", title=product["name"])
     else:
-        target = LinkRepository().resolve(value, value_type)
+        target = LinkRepository().resolve(value, value_type, user_id=user_id)
         if target is None and (view := BY_REFERENCE.get(value)):
             # Local installations may have assigned this number before it was reserved.
             if PrefixRepository().get(VIEW_PREFIX) is None:

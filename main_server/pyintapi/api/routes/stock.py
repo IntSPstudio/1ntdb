@@ -6,6 +6,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
 from pyintapi.models.products import TareWeight
+from pyintapi.models.stock_grid import StockBatch
+from pyintdb.repositories.stock_repository import StockEditConflict
 from pyintapi.core.auth import require_local_or_current_user
 from pyintapi.core.settings import get_settings
 from pyintapi.services.settings_service import resolve_entry_currency
@@ -93,6 +95,17 @@ class StockStatusInput(BaseModel):
 @router.get("")
 def stock_list() -> list[dict]:
     return list_stock_items()
+
+
+@router.patch("/cells")
+def edit_stock_cells(data: StockBatch) -> dict:
+    try:
+        StockRepository().edit_cells([row.model_dump(exclude_unset=True) for row in data.rows])
+    except (StockEditConflict, DuplicateSerialNumber) as error:
+        raise HTTPException(409, str(error)) from error
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    return {"updated": len(data.rows)}
 
 
 @router.get("/locations")

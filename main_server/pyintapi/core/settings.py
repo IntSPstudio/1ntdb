@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     db_password: str = ""
     db_backend: str = "sqlite"
     sqlite_data_dir: str = "data"
+    finland_address_file: str = "private-data/maps/finland-addresses.sqlite"
+    finland_map_file: str = "private-data/maps/finland-shortbread-1.0.mbtiles"
+    file_bank_dir: str = "private-data/file-bank"
 
     db_system: str = "system"
     db_main: str = "main"

@@ -9,22 +9,36 @@ from pyintdb.core.prefix_presets import initialize_prefixes
 from pyintdb.core.system_names import compact_system_name
 
 
+SEARCH_VISIBILITY = ("show_in_search", "INTEGER NOT NULL DEFAULT 1 CHECK (show_in_search IN (0, 1))")
+
 COMPATIBLE_COLUMNS = {
+    "osp": {"version_history": (("event_at", "TEXT"),)},
     "products": {
+        "product_identifiers": (("sort_order", "INTEGER NOT NULL DEFAULT 999999"),),
         "categories": (("public_prefix", "CHAR(4)"), ("system_name", "VARCHAR(80)")),
         "stock_items": (("batch_number", "VARCHAR(120)"), ("serial_number", "VARCHAR(120)"),
                         ("manufactured_at", "DATE"), ("purchased_at", "DATE"), ("packaged_at", "DATE"), ("expiry_type", "VARCHAR(20)"), ("expiry_date", "DATE"), ("expiry_estimated", "BOOLEAN NOT NULL DEFAULT FALSE"), ("category_id", "INTEGER REFERENCES categories(id)"), ("class_prefix", "CHAR(4)")),
-        "products": (("issued_prefix", "CHAR(4)"), ("default_shelf_life_days", "INTEGER CHECK (default_shelf_life_days >= 0)"),),
+        "products": (("issued_prefix", "CHAR(4)"), ("weight_tracking", "BOOLEAN DEFAULT NULL"), ("default_shelf_life_days", "INTEGER CHECK (default_shelf_life_days >= 0)"),),
     },
     "work": {
+        "journal_entries": (("user_id", "INTEGER"), ("context_ref", "TEXT"), ("detail_ref", "TEXT")),
+        "note_books": (SEARCH_VISIBILITY,),
         "projects": (
             ("start_time", "TIME"),
             ("completed_time", "TIME"),
             ("expected_completion_time", "TIME"),
             ("closes_time", "TIME"),
         ),
-        "project_groups": (("status_id", "INT NOT NULL DEFAULT 1"),),
-        "project_classes": (("status_id", "INT NOT NULL DEFAULT 1"),),
+        "project_groups": (
+            ("status_id", "INT NOT NULL DEFAULT 1"),
+            ("description", "VARCHAR(500)"),
+            ("sort_order", "INT NOT NULL DEFAULT 0"),
+        ),
+        "project_classes": (
+            ("status_id", "INT NOT NULL DEFAULT 1"),
+            ("description", "VARCHAR(500)"),
+            ("sort_order", "INT NOT NULL DEFAULT 0"),
+        ),
     },
     "finance": {
         "receipts": (
@@ -38,6 +52,11 @@ COMPATIBLE_COLUMNS = {
             ("ends_time", "TIME"),
         ),
         "orders": (
+            ("store_name", "VARCHAR(255)"),
+            ("store_address_id", "INTEGER"),
+            ("party_contact_id", "INTEGER"),
+            ("payment_review", "VARCHAR(16)"),
+            ("revision", "INTEGER NOT NULL DEFAULT 1"),
             ("planned_time", "TIME"),
             ("ordered_time", "TIME"),
             ("handling_time", "TIME"),
@@ -53,6 +72,7 @@ COMPATIBLE_COLUMNS = {
         ),
         "transaction_classes": (("class_code", "INTEGER"), ("group_name", "VARCHAR(80)"), ("info", "TEXT")),
         "accounts": (("user_id", "INTEGER"),),
+        "expenses": (("card_id", "INTEGER REFERENCES payment_cards(id)"),),
         "flow": (
             ("planned_time", "TIME"),
             ("paid_time", "TIME"),
@@ -81,7 +101,8 @@ COMPATIBLE_COLUMNS = {
         ),
     },
     "main": {
-        "contacts": (("kind", "TEXT CHECK (kind IN ('person','organization'))"), ("type_id", "INTEGER REFERENCES location_types(id)"),),
+        "locations": (SEARCH_VISIBILITY,),
+        "contacts": (SEARCH_VISIBILITY, ("kind", "TEXT CHECK (kind IN ('person','organization'))"), ("type_id", "INTEGER REFERENCES location_types(id)"),),
         "location_groups": (("display_name", "TEXT"), ("builtin_key", "TEXT")),
         "location_types": (("display_name", "TEXT"), ("builtin_key", "TEXT"), ("status_id", "INTEGER NOT NULL DEFAULT 1")),
     },
@@ -109,6 +130,7 @@ COMPATIBLE_COLUMNS = {
         "odometer_log": (("source", "TEXT"),),
     },
     "system": {
+        "portal_map_settings": (("geocoding_enabled", "BOOLEAN NOT NULL DEFAULT FALSE"),),
         "user_profiles": (("contact_id", "INTEGER"),),
         "user_preferences": (
             ("ui_scale", "INTEGER NOT NULL DEFAULT 100"),
