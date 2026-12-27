@@ -16,9 +16,6 @@ CREATE TABLE IF NOT EXISTS location_types (
     status_id INT NOT NULL DEFAULT 1
 );
 
-ALTER TABLE location_types ADD COLUMN IF NOT EXISTS display_name VARCHAR(50);
-ALTER TABLE location_types ADD COLUMN IF NOT EXISTS builtin_key VARCHAR(50);
-ALTER TABLE location_types ADD COLUMN IF NOT EXISTS status_id INT NOT NULL DEFAULT 1;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_location_types_builtin_key ON location_types(builtin_key);
 
 UPDATE location_types AS target
@@ -48,8 +45,6 @@ CREATE TABLE IF NOT EXISTS location_groups (
     builtin_key VARCHAR(100)
 );
 
-ALTER TABLE location_groups ADD COLUMN IF NOT EXISTS display_name VARCHAR(100);
-ALTER TABLE location_groups ADD COLUMN IF NOT EXISTS builtin_key VARCHAR(100);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_location_groups_builtin_key ON location_groups(builtin_key);
 
 UPDATE location_groups AS target
@@ -95,7 +90,6 @@ CREATE TABLE IF NOT EXISTS locations (
     CONSTRAINT fk_location_type FOREIGN KEY (type_id) REFERENCES location_types(id),
     CONSTRAINT fk_location_group FOREIGN KEY (group_id) REFERENCES location_groups(id)
 );
-ALTER TABLE locations ADD COLUMN IF NOT EXISTS show_in_search BOOLEAN NOT NULL DEFAULT TRUE;
 
 CREATE INDEX IF NOT EXISTS idx_location_city ON locations(city);
 CREATE INDEX IF NOT EXISTS idx_location_group ON locations(group_id);
@@ -123,15 +117,9 @@ CREATE TABLE IF NOT EXISTS contacts (
     note TEXT,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    INDEX idx_contacts_user_name (user_id, name)
+    INDEX idx_contacts_user_name (user_id, name),
+    CONSTRAINT fk_contact_type FOREIGN KEY (type_id) REFERENCES location_types(id)
 );
-ALTER TABLE contacts ADD COLUMN IF NOT EXISTS show_in_search BOOLEAN NOT NULL DEFAULT TRUE;
-
-ALTER TABLE contacts ADD COLUMN IF NOT EXISTS type_id INT;
-ALTER TABLE contacts ADD CONSTRAINT fk_contact_type
-    FOREIGN KEY IF NOT EXISTS fk_contact_type (type_id) REFERENCES location_types(id);
-
-ALTER TABLE contacts ADD COLUMN IF NOT EXISTS kind VARCHAR(20) CHECK (kind IN ('person','organization'));
 
 CREATE TABLE IF NOT EXISTS contact_persons (
     contact_id INT PRIMARY KEY,

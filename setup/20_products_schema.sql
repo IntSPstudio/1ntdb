@@ -12,6 +12,8 @@ CREATE TABLE IF NOT EXISTS brands (
     id INT AUTO_INCREMENT PRIMARY KEY,
     status_id INT DEFAULT 1,
     name VARCHAR(150) NOT NULL UNIQUE,
+    system_name VARCHAR(150) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin
+        GENERATED ALWAYS AS (REGEXP_REPLACE(LOWER(name), '[^[:alnum:]]', '')) VIRTUAL,
     brand_type VARCHAR(50),
     location_ref VARCHAR(30),
     info VARCHAR(255),
@@ -19,10 +21,7 @@ CREATE TABLE IF NOT EXISTS brands (
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 );
 
-ALTER TABLE brands ADD COLUMN IF NOT EXISTS system_name VARCHAR(150) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin
-    GENERATED ALWAYS AS (REGEXP_REPLACE(LOWER(name), '[^[:alnum:]]', '')) VIRTUAL;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_brands_system_name ON brands (system_name);
-
 CREATE INDEX IF NOT EXISTS idx_brand_name ON brands(name);
 CREATE INDEX IF NOT EXISTS idx_brand_location_ref ON brands(location_ref);
 
@@ -220,9 +219,7 @@ CREATE TABLE IF NOT EXISTS stock_status_log (
     FOREIGN KEY (stock_item_id) REFERENCES stock_items(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_stock_status_log_item ON stock_status_log(stock_item_id, id);
-
 CREATE UNIQUE INDEX IF NOT EXISTS uq_stock_product_serial ON stock_items(product_id, serial_number);
-
 CREATE INDEX IF NOT EXISTS idx_stock_items_product ON stock_items(product_id);
 CREATE INDEX IF NOT EXISTS idx_stock_items_location ON stock_items(stock_location_id);
 CREATE INDEX IF NOT EXISTS idx_stock_items_manufacturer ON stock_items(manufacturer_brand_id);
@@ -311,19 +308,9 @@ INSERT INTO units (name, symbol) VALUES
 ON DUPLICATE KEY UPDATE
     symbol = VALUES(symbol);
 
-ALTER TABLE categories ADD COLUMN IF NOT EXISTS system_name VARCHAR(80);
 UPDATE categories SET system_name = CONCAT('category_', id) WHERE system_name IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_category_system_name ON categories(system_name);
-ALTER TABLE stock_items ADD COLUMN IF NOT EXISTS category_id INTEGER REFERENCES categories(id);
-ALTER TABLE stock_items ADD COLUMN IF NOT EXISTS class_prefix CHAR(4);
-ALTER TABLE categories ADD COLUMN IF NOT EXISTS public_prefix CHAR(4);
-
-ALTER TABLE products ADD COLUMN IF NOT EXISTS issued_prefix CHAR(4);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_categories_public_prefix ON categories(public_prefix);
-ALTER TABLE products ADD COLUMN IF NOT EXISTS weight_tracking BOOLEAN DEFAULT NULL;
-ALTER TABLE products ADD COLUMN IF NOT EXISTS default_shelf_life_days INTEGER CHECK (default_shelf_life_days >= 0);
-ALTER TABLE stock_items ADD COLUMN IF NOT EXISTS expiry_date DATE;
-ALTER TABLE stock_items ADD COLUMN IF NOT EXISTS expiry_estimated BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE TABLE IF NOT EXISTS category_library (
     entity_name VARCHAR(80) PRIMARY KEY,

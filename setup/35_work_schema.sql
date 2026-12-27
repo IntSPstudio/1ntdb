@@ -26,11 +26,6 @@ CREATE TABLE IF NOT EXISTS journal_entries (
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 );
 
-
-ALTER TABLE journal_entries
-    ADD COLUMN IF NOT EXISTS user_id INT,
-    ADD COLUMN IF NOT EXISTS context_ref VARCHAR(30),
-    ADD COLUMN IF NOT EXISTS detail_ref VARCHAR(30);
 CREATE INDEX IF NOT EXISTS idx_journal_owner ON journal_entries(user_id, id);
 CREATE INDEX IF NOT EXISTS idx_journal_entries_entry_at ON journal_entries(entry_at);
 CREATE INDEX IF NOT EXISTS idx_journal_entries_project_ref ON journal_entries(project_ref);
@@ -50,8 +45,6 @@ CREATE TABLE IF NOT EXISTS task_groups (
         default_for_user IS NULL OR (default_for_user = user_id AND status_id = 1)
     )
 );
-
-ALTER TABLE task_groups ADD COLUMN IF NOT EXISTS show_on_home BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE TABLE IF NOT EXISTS tasks (
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -80,7 +73,6 @@ CREATE TABLE IF NOT EXISTS note_books (
     UNIQUE KEY uq_note_books_id_user (id, user_id),
     INDEX idx_note_books_user_status_name (user_id, status_id, name)
 );
-ALTER TABLE note_books ADD COLUMN IF NOT EXISTS show_in_search BOOLEAN NOT NULL DEFAULT TRUE;
 
 CREATE TABLE IF NOT EXISTS note_pages (
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -105,7 +97,6 @@ CREATE TABLE IF NOT EXISTS note_pages (
         OR (page_type = 'sheet' AND content IS NULL)
     )
 );
-
 
 CREATE TABLE IF NOT EXISTS sheet_columns (
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -195,7 +186,6 @@ CREATE TABLE IF NOT EXISTS projects (
     FOREIGN KEY (parent_project_id, user_id) REFERENCES projects (id, user_id)
 );
 
-
 CREATE TABLE IF NOT EXISTS timtra_revisions (
     user_id INT PRIMARY KEY,
     revision BIGINT NOT NULL DEFAULT 0
@@ -243,20 +233,3 @@ CREATE INDEX IF NOT EXISTS idx_sessions_user ON time_sessions(user_id, id);
 CREATE INDEX IF NOT EXISTS idx_entries_user ON time_entries(user_id, id);
 CREATE INDEX IF NOT EXISTS idx_entries_project ON time_entries(user_id, project_id, id);
 CREATE INDEX IF NOT EXISTS idx_events_user ON time_events(user_id, id);
-
-ALTER TABLE projects
-    ADD COLUMN IF NOT EXISTS start_time TIME,
-    ADD COLUMN IF NOT EXISTS completed_time TIME,
-    ADD COLUMN IF NOT EXISTS expected_completion_time TIME,
-    ADD COLUMN IF NOT EXISTS closes_time TIME;
-
-ALTER TABLE project_groups ADD COLUMN IF NOT EXISTS status_id INT NOT NULL DEFAULT 1;
-ALTER TABLE project_classes ADD COLUMN IF NOT EXISTS status_id INT NOT NULL DEFAULT 1;
-
-ALTER TABLE project_groups
-    ADD COLUMN IF NOT EXISTS description VARCHAR(500),
-    ADD COLUMN IF NOT EXISTS sort_order INT NOT NULL DEFAULT 0;
-
-ALTER TABLE project_classes
-    ADD COLUMN IF NOT EXISTS description VARCHAR(500),
-    ADD COLUMN IF NOT EXISTS sort_order INT NOT NULL DEFAULT 0;

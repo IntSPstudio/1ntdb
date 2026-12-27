@@ -40,7 +40,6 @@ GRANT DELETE ON `main`.`location_postal_codes` TO '1ntdb_app'@'localhost';
 GRANT DELETE ON `finance`.`expense_items` TO '1ntdb_app'@'localhost';
 GRANT DELETE ON `finance`.`receipt_documents` TO '1ntdb_app'@'localhost';
 GRANT DELETE ON `finance`.`order_documents` TO '1ntdb_app'@'localhost';
-
 GRANT DELETE ON `system`.`saved_views` TO '1ntdb_app'@'localhost';
 
 GRANT SELECT ON `system`.* TO '1ntdb_readonly'@'localhost';

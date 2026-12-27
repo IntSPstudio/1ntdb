@@ -34,13 +34,19 @@ CREATE TABLE IF NOT EXISTS users (
     status_id INT DEFAULT 1,
     username VARCHAR(100) NOT NULL UNIQUE,
     password_hash VARCHAR(255) NOT NULL,
-    role VARCHAR(20) DEFAULT 'read',
+    role VARCHAR(20) DEFAULT 'user',
+    username_key VARCHAR(300),
+    must_change_password BOOLEAN NOT NULL DEFAULT FALSE,
+    session_version INT NOT NULL DEFAULT 0,
+    permissions_json TEXT,
     info VARCHAR(255),
     last_login_at DATETIME,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (status_id) REFERENCES statuses(id)
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_users_username_key ON users(username_key);
 
 CREATE TABLE IF NOT EXISTS user_logins (
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -61,8 +67,6 @@ CREATE TABLE IF NOT EXISTS portal_map_settings (
     geocoding_enabled BOOLEAN NOT NULL DEFAULT FALSE,
     provider VARCHAR(16) NOT NULL DEFAULT 'off' CHECK (provider IN ('off', 'local', 'osm'))
 );
-
-ALTER TABLE portal_map_settings ADD COLUMN IF NOT EXISTS geocoding_enabled BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE TABLE IF NOT EXISTS saved_views (
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -91,14 +95,6 @@ CREATE TABLE IF NOT EXISTS user_preferences (
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
-ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS ui_scale SMALLINT NOT NULL DEFAULT 100;
-ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS date_format VARCHAR(16) NOT NULL DEFAULT 'dmy_dot';
-ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS time_format VARCHAR(16) NOT NULL DEFAULT '24h';
-ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS time_zone VARCHAR(64) NOT NULL DEFAULT 'UTC';
-ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS fleet_consumption_unit VARCHAR(20) NOT NULL DEFAULT 'l_per_100km';
-ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS default_currency CHAR(3) NOT NULL DEFAULT 'EUR';
-ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS fleet_cost_unit VARCHAR(20) NOT NULL DEFAULT 'cent_per_km';
-
 CREATE INDEX IF NOT EXISTS idx_user_logins_user ON user_logins(user_id);
 CREATE INDEX IF NOT EXISTS idx_user_logins_time ON user_logins(login_time);
 
@@ -109,8 +105,6 @@ CREATE TABLE IF NOT EXISTS user_profiles (
     contact_id INT,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
-
-ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS contact_id INT;
 
 CREATE TABLE IF NOT EXISTS prefix_installation (
     id INTEGER PRIMARY KEY CHECK (id = 1),

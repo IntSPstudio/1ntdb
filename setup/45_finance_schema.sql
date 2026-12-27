@@ -85,11 +85,6 @@ CREATE TABLE IF NOT EXISTS transaction_classes (
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
-ALTER TABLE transaction_classes
-    ADD COLUMN IF NOT EXISTS class_code INTEGER,
-    ADD COLUMN IF NOT EXISTS group_name VARCHAR(80),
-    ADD COLUMN IF NOT EXISTS info TEXT;
-
 CREATE UNIQUE INDEX IF NOT EXISTS uq_transaction_classes_user_code ON transaction_classes (user_id, class_code);
 
 CREATE TABLE IF NOT EXISTS budgets (
@@ -105,10 +100,6 @@ CREATE TABLE IF NOT EXISTS budgets (
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
-
-ALTER TABLE budgets
-    ADD COLUMN IF NOT EXISTS starts_time TIME,
-    ADD COLUMN IF NOT EXISTS ends_time TIME;
 
 CREATE TABLE IF NOT EXISTS budget_categories (
     id INTEGER PRIMARY KEY AUTO_INCREMENT,
@@ -148,15 +139,17 @@ CREATE TABLE IF NOT EXISTS recurring_payments (
     FOREIGN KEY (account_id) REFERENCES accounts(id)
 );
 
-ALTER TABLE recurring_payments
-    ADD COLUMN IF NOT EXISTS next_due_time TIME;
-
 CREATE TABLE IF NOT EXISTS orders (
     id INTEGER PRIMARY KEY AUTO_INCREMENT,
     user_id INTEGER NOT NULL,
     status_id INTEGER DEFAULT 1,
     title VARCHAR(255) NOT NULL,
     counterparty VARCHAR(255),
+    store_name VARCHAR(255),
+    store_address_id INTEGER,
+    party_contact_id INTEGER,
+    payment_review VARCHAR(16),
+    revision INTEGER NOT NULL DEFAULT 1,
     order_type VARCHAR(32) CHECK (order_type IN ('online_purchase', 'pickup_delivery', 'shipped_sale')),
     planned_on DATE,
     planned_time TIME,
@@ -174,27 +167,6 @@ CREATE TABLE IF NOT EXISTS orders (
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
-
-ALTER TABLE orders
-    ADD COLUMN IF NOT EXISTS store_name VARCHAR(255),
-    ADD COLUMN IF NOT EXISTS store_address_id INTEGER,
-    ADD COLUMN IF NOT EXISTS party_contact_id INTEGER,
-    ADD COLUMN IF NOT EXISTS payment_review VARCHAR(16),
-    ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 1,
-    ADD COLUMN IF NOT EXISTS planned_time TIME,
-    ADD COLUMN IF NOT EXISTS ordered_time TIME,
-    ADD COLUMN IF NOT EXISTS handling_time TIME,
-    ADD COLUMN IF NOT EXISTS completed_time TIME,
-    ADD COLUMN IF NOT EXISTS arrived_time TIME,
-    ADD COLUMN IF NOT EXISTS expected_time TIME;
-
-ALTER TABLE orders
-    ADD COLUMN IF NOT EXISTS order_type VARCHAR(32) CHECK (order_type IN ('online_purchase', 'pickup_delivery', 'shipped_sale')),
-    ADD COLUMN IF NOT EXISTS planned_on DATE,
-    ADD COLUMN IF NOT EXISTS ordered_on DATE,
-    ADD COLUMN IF NOT EXISTS handling_on DATE,
-    ADD COLUMN IF NOT EXISTS completed_on DATE,
-    ADD COLUMN IF NOT EXISTS arrived_on DATE;
 
 CREATE OR REPLACE SQL SECURITY INVOKER VIEW order_timeline AS
 SELECT id, user_id, status_id, order_type, title, counterparty, note,
@@ -262,9 +234,6 @@ CREATE TABLE IF NOT EXISTS receipts (
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
-ALTER TABLE receipts
-    ADD COLUMN IF NOT EXISTS issued_time TIME;
-
 CREATE TABLE IF NOT EXISTS order_documents (
     order_id INTEGER NOT NULL,
     document_id INTEGER NOT NULL,
@@ -330,12 +299,6 @@ CREATE TABLE IF NOT EXISTS flow (
     FOREIGN KEY (receipt_id) REFERENCES receipts(id)
 );
 
-ALTER TABLE flow
-    ADD COLUMN IF NOT EXISTS planned_time TIME,
-    ADD COLUMN IF NOT EXISTS paid_time TIME,
-    ADD COLUMN IF NOT EXISTS due_time TIME,
-    ADD COLUMN IF NOT EXISTS sort_time TIME;
-
 CREATE TABLE IF NOT EXISTS expenses (
     id INTEGER PRIMARY KEY AUTO_INCREMENT,
     user_id INTEGER NOT NULL,
@@ -364,7 +327,14 @@ CREATE TABLE IF NOT EXISTS expenses (
     FOREIGN KEY (flow_id) REFERENCES flow(id)
 );
 CREATE INDEX IF NOT EXISTS idx_expenses_owner ON expenses(user_id, paid_on, id);
-ALTER TABLE expenses ADD COLUMN IF NOT EXISTS card_id INTEGER;
+
+CREATE TABLE IF NOT EXISTS service_expenses (
+    expense_id INTEGER PRIMARY KEY,
+    service_id INTEGER NOT NULL UNIQUE,
+    vehicle_ref VARCHAR(30),
+    active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+    FOREIGN KEY (expense_id) REFERENCES expenses(id)
+);
 
 CREATE TABLE IF NOT EXISTS refueling_expenses (
     expense_id INTEGER PRIMARY KEY,
@@ -405,5 +375,3 @@ LEFT JOIN order_events e ON e.id = (
       AND ev.status_id = 1 AND ev.event_type = 'progress'
     ORDER BY ev.event_at DESC, ev.id DESC LIMIT 1
 );
-
-ALTER TABLE flow ADD COLUMN IF NOT EXISTS target_contact_id INTEGER;
