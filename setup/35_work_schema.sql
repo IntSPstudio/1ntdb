@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS journal_entries (
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 );
 
--- Older CLI entries have no verified owner and stay outside personal histories.
+
 ALTER TABLE journal_entries
     ADD COLUMN IF NOT EXISTS user_id INT,
     ADD COLUMN IF NOT EXISTS context_ref VARCHAR(30),
@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS task_groups (
     user_id INT NOT NULL,
     system_name VARCHAR(50) NOT NULL,
     display_name VARCHAR(50) NOT NULL,
+    show_on_home BOOLEAN NOT NULL DEFAULT FALSE,
     status_id INT NOT NULL DEFAULT 1,
     default_for_user INT UNIQUE,
     UNIQUE KEY uq_task_groups_owner_name (user_id, system_name),
@@ -49,6 +50,8 @@ CREATE TABLE IF NOT EXISTS task_groups (
         default_for_user IS NULL OR (default_for_user = user_id AND status_id = 1)
     )
 );
+
+ALTER TABLE task_groups ADD COLUMN IF NOT EXISTS show_on_home BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE TABLE IF NOT EXISTS tasks (
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -103,7 +106,7 @@ CREATE TABLE IF NOT EXISTS note_pages (
     )
 );
 
--- The page type in the foreign key limits columns and rows to sheet pages.
+
 CREATE TABLE IF NOT EXISTS sheet_columns (
     id INT AUTO_INCREMENT PRIMARY KEY,
     sheet_id INT NOT NULL,
@@ -192,7 +195,7 @@ CREATE TABLE IF NOT EXISTS projects (
     FOREIGN KEY (parent_project_id, user_id) REFERENCES projects (id, user_id)
 );
 
--- Timtra stores UTC timestamps. The revision serializes commands across devices.
+
 CREATE TABLE IF NOT EXISTS timtra_revisions (
     user_id INT PRIMARY KEY,
     revision BIGINT NOT NULL DEFAULT 0
@@ -248,3 +251,12 @@ ALTER TABLE projects
     ADD COLUMN IF NOT EXISTS closes_time TIME;
 
 ALTER TABLE project_groups ADD COLUMN IF NOT EXISTS status_id INT NOT NULL DEFAULT 1;
+ALTER TABLE project_classes ADD COLUMN IF NOT EXISTS status_id INT NOT NULL DEFAULT 1;
+
+ALTER TABLE project_groups
+    ADD COLUMN IF NOT EXISTS description VARCHAR(500),
+    ADD COLUMN IF NOT EXISTS sort_order INT NOT NULL DEFAULT 0;
+
+ALTER TABLE project_classes
+    ADD COLUMN IF NOT EXISTS description VARCHAR(500),
+    ADD COLUMN IF NOT EXISTS sort_order INT NOT NULL DEFAULT 0;

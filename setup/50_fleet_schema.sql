@@ -73,11 +73,17 @@ ALTER TABLE vehicle_models ADD COLUMN IF NOT EXISTS system_name VARCHAR(150) CHA
     GENERATED ALWAYS AS (REGEXP_REPLACE(LOWER(name), '[^[:alnum:]]', '')) VIRTUAL;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_vehicle_models_system_name ON vehicle_models (brand_id, system_name);
 
+-- Keep assigned numbers unavailable after a permanent identifier replaces them.
+CREATE TABLE IF NOT EXISTS issued_internal_identifiers (
+    identifier VARCHAR(10) PRIMARY KEY NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS vin_data (
     id INT AUTO_INCREMENT PRIMARY KEY,
     status_id INT DEFAULT 1,
-    odometer_unit VARCHAR(2) NOT NULL DEFAULT 'km' CHECK (odometer_unit IN ('km','mi')),
+    odometer_unit VARCHAR(2) NOT NULL DEFAULT 'km' CHECK (odometer_unit IN ('km','mi','h')),
     vin VARCHAR(50) UNIQUE,
+    identifier_type VARCHAR(24) NOT NULL DEFAULT 'vin' CHECK (identifier_type IN ('vin','internal','temporary','manufacturer_number','serial_number','frame_number')),
     brand_id INT,
     model_id INT,
     model_variant VARCHAR(255),
@@ -135,8 +141,8 @@ CREATE TABLE IF NOT EXISTS vehicles (
     vin_data_id INT,
     vin_ref VARCHAR(30),
     starting_odometer_unit VARCHAR(10),
-    starting_odometer_value INT CHECK (starting_odometer_value >= 0),
-    current_odometer_value INT,
+    starting_odometer_value DECIMAL(12,2) CHECK (starting_odometer_value >= 0),
+    current_odometer_value DECIMAL(12,2),
     current_odometer_unit VARCHAR(10) DEFAULT 'km',
     current_odometer_at DATETIME,
     cost_per_km_eur DECIMAL(10,4) CHECK (cost_per_km_eur >= 0),
@@ -163,7 +169,7 @@ BEGIN NOT ATOMIC
     END IF;
 END//
 DELIMITER ;
-ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS starting_odometer_value INT CHECK (starting_odometer_value >= 0);
+ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS starting_odometer_value DECIMAL(12,2) CHECK (starting_odometer_value >= 0);
 ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS cost_per_km_eur DECIMAL(10,4) CHECK (cost_per_km_eur >= 0);
 
 CREATE TABLE IF NOT EXISTS product_uses (
@@ -198,7 +204,7 @@ CREATE TABLE IF NOT EXISTS odometer_log (
     id INT AUTO_INCREMENT PRIMARY KEY,
     status_id INT DEFAULT 1,
     vehicle_id INT NOT NULL,
-    odometer_value INT NOT NULL,
+    odometer_value DECIMAL(12,2) NOT NULL,
     source VARCHAR(20),
     unit VARCHAR(10) DEFAULT 'km',
     location_ref VARCHAR(30),
@@ -228,7 +234,7 @@ CREATE TABLE IF NOT EXISTS fuel_log (
     quantity DECIMAL(12,3),
     unit VARCHAR(10),
     full_tank TINYINT(1) NOT NULL DEFAULT 0,
-    trip_meter_unit VARCHAR(2) CHECK (trip_meter_unit IN ('km','mi')),
+    trip_meter_unit VARCHAR(2) CHECK (trip_meter_unit IN ('km','mi','h')),
     trip_meter_value DECIMAL(10,2),
     reported_consumption_l_per_100km DECIMAL(8,3),
     reported_cost_per_km_eur DECIMAL(10,4) CHECK (reported_cost_per_km_eur >= 0),
@@ -263,7 +269,7 @@ DELIMITER //
 BEGIN NOT ATOMIC
     IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE()
                    AND table_name='vin_data' AND column_name='odometer_unit') THEN
-        ALTER TABLE vin_data ADD COLUMN odometer_unit VARCHAR(2) NOT NULL DEFAULT 'km' CHECK (odometer_unit IN ('km','mi'));
+        ALTER TABLE vin_data ADD COLUMN odometer_unit VARCHAR(2) NOT NULL DEFAULT 'km' CHECK (odometer_unit IN ('km','mi','h'));
         UPDATE vin_data SET odometer_unit='mi' WHERE id IN
             (SELECT vin_data_id FROM vehicles WHERE current_odometer_unit='mi');
     END IF;
@@ -303,16 +309,45 @@ CREATE INDEX IF NOT EXISTS idx_fuel_vehicle ON fuel_log(vehicle_id);
 CREATE INDEX IF NOT EXISTS idx_fuel_fueled_at ON fuel_log(fueled_at_utc);
 CREATE INDEX IF NOT EXISTS idx_fuel_project_ref ON fuel_log(project_ref);
 
+CREATE TABLE IF NOT EXISTS service_types (
+    category VARCHAR(150),
+    subcategory VARCHAR(150),
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(150) NOT NULL UNIQUE,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS service_type_installation (
+    id INT PRIMARY KEY CHECK (id = 1),
+    catalog_version INT NOT NULL DEFAULT 1,
+    preset VARCHAR(10) NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS vin_service_intervals (
+    vin_data_id INT NOT NULL,
+    service_type_id INT NOT NULL,
+    interval_months INT CHECK (interval_months > 0),
+    interval_distance DECIMAL(12,2) CHECK (interval_distance > 0),
+    distance_unit VARCHAR(2) NOT NULL CHECK (distance_unit IN ('km', 'mi', 'h')),
+    status_id INT NOT NULL DEFAULT 1 CHECK (status_id IN (1, 4)),
+    PRIMARY KEY (vin_data_id, service_type_id),
+    CHECK (interval_months IS NOT NULL OR interval_distance IS NOT NULL),
+    FOREIGN KEY (vin_data_id) REFERENCES vin_data(id),
+    FOREIGN KEY (service_type_id) REFERENCES service_types(id)
+);
+
 CREATE TABLE IF NOT EXISTS vehicle_services (
+    work_type VARCHAR(40),
+    work_reason VARCHAR(40),
     id INT AUTO_INCREMENT PRIMARY KEY,
     status_id INT DEFAULT 1,
     vehicle_id INT NOT NULL,
     service_type VARCHAR(100),
     service_status VARCHAR(30),
     planned_at DATETIME,
-    planned_odometer INT,
+    planned_odometer DECIMAL(12,2),
     completed_at DATETIME,
-    completed_odometer INT,
+    completed_odometer DECIMAL(12,2),
     document_ref VARCHAR(30),
     finance_ref VARCHAR(30),
     project_ref VARCHAR(30),
@@ -323,8 +358,70 @@ CREATE TABLE IF NOT EXISTS vehicle_services (
     FOREIGN KEY (vehicle_id) REFERENCES vehicles(id) ON DELETE CASCADE
 );
 
+ALTER TABLE vehicle_services ADD COLUMN IF NOT EXISTS vin_data_id INT REFERENCES vin_data(id);
+ALTER TABLE vehicle_services ADD COLUMN IF NOT EXISTS user_id INT;
+ALTER TABLE vehicle_services ADD COLUMN IF NOT EXISTS owner_at_service VARCHAR(255);
+ALTER TABLE vehicle_services ADD COLUMN IF NOT EXISTS prior_ownership INT NOT NULL DEFAULT 0;
+ALTER TABLE vehicle_services ADD COLUMN IF NOT EXISTS odometer_unit VARCHAR(2) CHECK (odometer_unit IN ('km','mi','h'));
+CREATE INDEX IF NOT EXISTS idx_vehicle_services_vin ON vehicle_services(vin_data_id);
 CREATE INDEX IF NOT EXISTS idx_vehicle_services_vehicle ON vehicle_services(vehicle_id);
 CREATE INDEX IF NOT EXISTS idx_vehicle_services_project_ref ON vehicle_services(project_ref);
+
+CREATE TABLE IF NOT EXISTS vehicle_service_items (
+    action_code VARCHAR(40),
+    position_label VARCHAR(100),
+    service_id INT NOT NULL,
+    service_type_id INT NOT NULL,
+    status_id INT NOT NULL DEFAULT 1 CHECK (status_id IN (1, 4)),
+    PRIMARY KEY (service_id, service_type_id),
+    FOREIGN KEY (service_id) REFERENCES vehicle_services(id) ON DELETE CASCADE,
+    FOREIGN KEY (service_type_id) REFERENCES service_types(id)
+);
+
+ALTER TABLE service_type_installation ADD COLUMN IF NOT EXISTS catalog_version INT NOT NULL DEFAULT 1;
+ALTER TABLE service_types ADD COLUMN IF NOT EXISTS category VARCHAR(150);
+ALTER TABLE service_types ADD COLUMN IF NOT EXISTS subcategory VARCHAR(150);
+ALTER TABLE vehicle_services ADD COLUMN IF NOT EXISTS work_type VARCHAR(40);
+ALTER TABLE vehicle_services ADD COLUMN IF NOT EXISTS work_reason VARCHAR(40);
+ALTER TABLE vehicle_service_items ADD COLUMN IF NOT EXISTS action_code VARCHAR(40);
+ALTER TABLE vehicle_service_items ADD COLUMN IF NOT EXISTS position_label VARCHAR(100);
+ALTER TABLE vin_data ADD COLUMN IF NOT EXISTS identifier_type VARCHAR(24) NOT NULL DEFAULT 'vin';
+ALTER TABLE vin_data MODIFY COLUMN identifier_type VARCHAR(24) NOT NULL DEFAULT 'vin'
+    CHECK (identifier_type IN ('vin','internal','temporary','manufacturer_number','serial_number','frame_number'));
+UPDATE vin_data SET identifier_type='temporary'
+WHERE identifier_type='vin' AND vin REGEXP '^TEMP-[0-9]{10}$';
+
+DELIMITER //
+BEGIN NOT ATOMIC
+    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE()
+               AND table_name='vehicles' AND column_name IN ('starting_odometer_value','current_odometer_value')
+               AND data_type IN ('int','bigint','mediumint')) THEN
+        ALTER TABLE vehicles
+            MODIFY COLUMN starting_odometer_value DECIMAL(12,2) CHECK (starting_odometer_value >= 0),
+            MODIFY COLUMN current_odometer_value DECIMAL(12,2);
+    END IF;
+    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE()
+               AND table_name='odometer_log' AND column_name='odometer_value' AND data_type IN ('int','bigint','mediumint')) THEN
+        ALTER TABLE odometer_log MODIFY COLUMN odometer_value DECIMAL(12,2) NOT NULL;
+    END IF;
+    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE()
+               AND table_name='vehicle_services' AND column_name IN ('planned_odometer','completed_odometer')
+               AND data_type IN ('int','bigint','mediumint')) THEN
+        ALTER TABLE vehicle_services
+            MODIFY COLUMN planned_odometer DECIMAL(12,2),
+            MODIFY COLUMN completed_odometer DECIMAL(12,2);
+    END IF;
+    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE()
+               AND table_name='vin_service_intervals' AND column_name='interval_distance'
+               AND data_type IN ('int','bigint','mediumint')) THEN
+        ALTER TABLE vin_service_intervals MODIFY COLUMN interval_distance DECIMAL(12,2) CHECK (interval_distance > 0);
+    END IF;
+END//
+DELIMITER ;
+ALTER TABLE vin_data MODIFY COLUMN odometer_unit VARCHAR(2) NOT NULL DEFAULT 'km' CHECK (odometer_unit IN ('km','mi','h'));
+ALTER TABLE fuel_log MODIFY COLUMN trip_meter_unit VARCHAR(2) CHECK (trip_meter_unit IN ('km','mi','h'));
+ALTER TABLE vehicle_services MODIFY COLUMN odometer_unit VARCHAR(2) CHECK (odometer_unit IN ('km','mi','h'));
+ALTER TABLE vin_service_intervals MODIFY COLUMN distance_unit VARCHAR(2) NOT NULL CHECK (distance_unit IN ('km','mi','h'));
 
 CREATE TABLE IF NOT EXISTS station_fuel_prices (
     id INT AUTO_INCREMENT PRIMARY KEY,
